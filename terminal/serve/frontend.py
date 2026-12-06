@@ -1840,7 +1840,8 @@ class OutputParser:
     until it is complete, so clients never see `<tool_` or `</thi`."""
 
     def __init__(self, thinking: bool = True, tools: list[dict] | None = None, stream_tools: bool = False,
-                 recover: bool = False, declared_only: bool = False, deferred: bool = False):
+                 recover: bool = False, declared_only: bool = False, deferred: bool = False,
+                 preserve_arg_order: bool | None = None):
         self.state = "reasoning" if thinking else "content"
         self.buf = ""
         self.lead = False
@@ -1907,6 +1908,7 @@ class OutputParser:
         # character; other types whole, once complete) - before the final "tool_call".  Without it, a client sees
         # nothing until the call is complete, which for a large file write can be many minutes.
         self.stream_tools = stream_tools
+        self.preserve_arg_order = (os.environ.get("STRATA_TOOL_ORDER") == "1") if preserve_arg_order is None else preserve_arg_order
         # #804/#1058: calls found inside the reasoning wait here as [raw text, ToolCall | None] until the turn shows
         # they were acts: only whitespace (or more calls) after them, then the end of the turn or `</think>`.  The
         # reasoning text before them is tracked (code fence, inline code, current line) to tell an act from a quote.
@@ -1914,6 +1916,7 @@ class OutputParser:
         self._pending_inline = False # #8057: True when pending started mid-line in reasoning (emit only at unclosed EOF, never before </think>)
         self.rescued = 0             # calls delivered from the reasoning
         self.notes: list[str] = []   # #4427: what was repaired in the arguments of the calls (a damaged JSON array or object)
+        self.missing_required: list[dict] = []   # NInfer #451: calls missing schema-required arguments
         self.after_think = False     # #4077: the reasoning ended at a bare `</think>` (a second one in the answer is a stray)
         self.stray_think = 0         # ... and the strays of that kind dropped from the answer
         self.refused = 0             # declared calls kept as reasoning text (quoted, or the turn was cut)
@@ -2426,6 +2429,14 @@ class OutputParser:
                             return out
                         got = (param_name(stripped[11:b], self.sdeclared), b + 1, None)  # #6032 R1: as parse_tool_call names it
                     pname, length, inline = got
+                    # #8394 (opt-in via STRATA_TOOL_ORDER=1): flush previously completed non-string params before opening
+                    # a DIFFERENT param so SSE tool_args keep exact model key order (prefix-cache safe) while consecutive duplicates (#5493) still coalesce.
+                    if self.preserve_arg_order and self.sheld and pname not in self.sheld:
+                        for hk, hv in self.sheld.items():
+                            args(("" if self.sfirst else ",") + json.dumps(hk, ensure_ascii=False) + ":"
+                                 + json.dumps(hv, ensure_ascii=False))
+                            self.sfirst = False
+                        self.sheld = {}
                     self.sp += length
                     self.sraw_pname = pname
                     self.spname = pname
@@ -3162,6 +3173,12 @@ class OutputParser:
             return [Event("content", self._track(body if bare else opener + body + CALL_END))]
         if self.scall is not None:
             call.id = self.scall.id
+        # NInfer #451: post-parse check for missing schema-required tool arguments
+        req_fields = ((self.schemas.get(call.name) or {}).get("parameters") or {}).get("required") or []
+        if req_fields and isinstance(call.arguments, dict):
+            missing = [r for r in req_fields if r not in call.arguments]
+            if missing:
+                self.missing_required.append({"name": call.name, "missing": missing})
         self._reset_scan()
         self.state, self.lead = "content", True
         return [Event("tool_call", call=call)]
@@ -3174,7 +3191,8 @@ class JsonOutputParser(OutputParser):
     not the server's tool_call_recovery is on.  Everything else (reasoning, code fences, declared-tool rules) is OutputParser's."""
 
     def __init__(self, thinking: bool = True, tools: list[dict] | None = None, stream_tools: bool = False,
-                 recover: bool = False, declared_only: bool = False, deferred: bool = False):
+                 recover: bool = False, declared_only: bool = False, deferred: bool = False,
+                 preserve_arg_order: bool | None = None):
         super().__init__(thinking=thinking, tools=tools, stream_tools=stream_tools, recover=True,
                          declared_only=declared_only, deferred=deferred)
 
@@ -3185,7 +3203,8 @@ class Hy4OutputParser(OutputParser):
     OutputParser's.  A call is in the declared-tool form once translated, so the recovery that reads a drifted opener is on, as for the JSON form."""
 
     def __init__(self, thinking: bool = True, tools: list[dict] | None = None, stream_tools: bool = False,
-                 recover: bool = False, declared_only: bool = False, deferred: bool = False):
+                 recover: bool = False, declared_only: bool = False, deferred: bool = False,
+                 preserve_arg_order: bool | None = None):
         super().__init__(thinking=thinking, tools=tools, stream_tools=stream_tools, recover=recover,
                          declared_only=declared_only, deferred=deferred)
         from serve import hy4_dialect
@@ -3206,7 +3225,8 @@ class Ling32OutputParser(OutputParser):
     rules, recovery) is OutputParser's.  Thinking ON ends the prompt with `<think>`, so the reply starts in the reasoning state (`thinking=True`); OFF starts in the answer."""
 
     def __init__(self, thinking: bool = True, tools: list[dict] | None = None, stream_tools: bool = False,
-                 recover: bool = False, declared_only: bool = False, deferred: bool = False):
+                 recover: bool = False, declared_only: bool = False, deferred: bool = False,
+                 preserve_arg_order: bool | None = None):
         super().__init__(thinking=thinking, tools=tools, stream_tools=stream_tools, recover=recover,
                          declared_only=declared_only, deferred=deferred)
         from serve import ling32_dialect
@@ -3228,7 +3248,8 @@ class InklingOutputParser(JsonOutputParser):
     so `reasoning_effort=none`, interleaved thinking, and direct tool calls all parse cleanly."""
 
     def __init__(self, thinking: bool = True, tools: list[dict] | None = None, stream_tools: bool = False,
-                 recover: bool = False, declared_only: bool = False, deferred: bool = False):
+                 recover: bool = False, declared_only: bool = False, deferred: bool = False,
+                 preserve_arg_order: bool | None = None):
         super().__init__(thinking=False, tools=tools, stream_tools=stream_tools, recover=True,
                          declared_only=declared_only, deferred=deferred)
         from serve import inkling_dialect

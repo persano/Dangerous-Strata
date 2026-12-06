@@ -6927,7 +6927,7 @@ int main(int argc, char** argv) {
         return 2;
     }
     if (o.draft == "dflash2" && !o.draft_auto && o.draft_fallback != "mtp") {   // (unset or none)
-        if ((o.mtp.empty() && o.mtp_draft_vocab.empty()) || o.spec < 2 || o.draft_model.empty()) {   // --mtp-draft-vocab FILE alone is enough: no MTP folder is needed
+        if ((!strata::core::Dflash2Drafter::head_native() && o.mtp.empty() && o.mtp_draft_vocab.empty()) || o.spec < 2 || o.draft_model.empty()) {   // --mtp-draft-vocab FILE or STRATA_DF2_HEAD=native is enough: no MTP folder is needed
             std::fprintf(stderr, "strata generate: --draft dflash2 drafts without the MTP layer (--draft-fallback mtp loads it too) and needs --draft-model PACK, --spec 2 or more and --mtp-draft-vocab FILE (or --mtp DIR, for DIR/draft_vocab.bin)\n");
             return 2;
         }
@@ -22992,6 +22992,16 @@ int main(int argc, char** argv) {
             }
             // per-request sampling for the verify window's head (greedy when temperature is absent)
             strata::kernels::SamplerParams req_sp = request_sampling();
+            // Basalt #1664 opt-in per-phase answer temperature: STRATA_ANSWER_TEMP=<float> switches sampling after </think>
+            const char* ans_t_env = std::getenv("STRATA_ANSWER_TEMP");
+            const bool ans_temp_on = ans_t_env != nullptr && ans_t_env[0] != '\0';
+            const float ans_temp_val = ans_temp_on ? std::max(0.0f, (float) std::atof(ans_t_env)) : 0.0f;
+#if defined(STRATA_WITH_LOOP)
+            const int64_t ans_think_end_id = req_hold_id >= 0 ? req_hold_id : (int64_t) o.loop_cd_think_end;
+#else
+            const int64_t ans_think_end_id = req_hold_id >= 0 ? req_hold_id : 248069;
+#endif
+            bool ans_temp_switched = false;
             if (!ver.set_logit_bias(req_bias, err) || (pipe && !ver_b.set_logit_bias(req_bias, err))) {
                 std::printf("ERR %s\n", err.c_str());
                 return 1;
@@ -24017,6 +24027,16 @@ int main(int argc, char** argv) {
                     for (int i = 0; !nf && i <= a && produced_n < cap_now() && !eos; ++i) {
                         std::printf("T %d\n", (int) outp[(size_t) i]);
                         if (hold_on && (int64_t) outp[(size_t) i] == req_hold_id) hold_on = false;
+                        if (ans_temp_on && !ans_temp_switched && (int64_t) outp[(size_t) i] == ans_think_end_id) {
+                            ans_temp_switched = true;
+                            req_sp.temperature = ans_temp_val;
+                            req_sp.greedy = ans_temp_val <= 0.0f;
+                            ver.set_sampling(req_sp);
+                            if (pipe) ver_b.set_sampling(req_sp);
+                            if (use_mtp) mtp.set_draft_sampling(req_sp);
+                            std::fprintf(stderr, "strata generate: STRATA_ANSWER_TEMP switched to %.3f after think-end token %lld\n",
+                                         (double) ans_temp_val, (long long) ans_think_end_id);
+                        }
                         if (dump_on) dump_ids.push_back(outp[(size_t) i]);
                         if (req_logprobs >= 0) emit_lp_line(V1(A), i, outp[(size_t) i], req_logprobs, req_allowed);
                         strata::core::progress_beat();
@@ -24724,6 +24744,16 @@ int main(int argc, char** argv) {
                 for (int i = merged ? a : 0; i <= a && produced_n < cap_now() && !eos; ++i) {   // (merged: row T-1 only)
                     std::printf("T %d\n", (int) outv[(size_t) i]);
                     if (hold_on && (int64_t) outv[(size_t) i] == req_hold_id) hold_on = false;
+                    if (ans_temp_on && !ans_temp_switched && (int64_t) outv[(size_t) i] == ans_think_end_id) {
+                        ans_temp_switched = true;
+                        req_sp.temperature = ans_temp_val;
+                        req_sp.greedy = ans_temp_val <= 0.0f;
+                        ver.set_sampling(req_sp);
+                        if (pipe) ver_b.set_sampling(req_sp);
+                        if (use_mtp) mtp.set_draft_sampling(req_sp);
+                        std::fprintf(stderr, "strata generate: STRATA_ANSWER_TEMP switched to %.3f after think-end token %lld\n",
+                                     (double) ans_temp_val, (long long) ans_think_end_id);
+                    }
                     if (dump_on) dump_ids.push_back(outv[(size_t) i]);
                     if (req_logprobs >= 0) emit_lp_line(ver, i, outv[(size_t) i], req_logprobs, req_allowed);
                     strata::core::progress_beat();

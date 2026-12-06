@@ -7200,6 +7200,11 @@ class Service:
         if getattr(parser, "notes", None):
             self.totals["tool_args_repaired"] = self.totals.get("tool_args_repaired", 0) + len(parser.notes)
             print(f"[strata] {len(parser.notes)} tool call argument(s) repaired: {'; '.join(sorted(set(parser.notes)))}", flush=True)
+        missing_req = getattr(parser, "missing_required", None) or []
+        if missing_req:
+            self.totals["tool_calls_missing_required"] = self.totals.get("tool_calls_missing_required", 0) + len(missing_req)
+            desc = "; ".join(f"{m['name']} missing {','.join(m['missing'])}" for m in missing_req)
+            print(f"[strata] NInfer #451 validation: tool call(s) missing required args ({desc})", flush=True)
         rejected = []
         if parser.unread:
             named = getattr(parser, "unread_names", None)
@@ -7241,6 +7246,8 @@ class Service:
             done["prompt_tokens"] = prompt_total          # (a request with pictures: with their tokens; the other APIs read this)
         if rejected:
             done["rejected_tool_calls"] = rejected
+        if missing_req:
+            done["missing_required_tool_args"] = missing_req
         if markup_retried is not None:
             done["tool_markup_retry"] = markup_retried
         if declared:
