@@ -391,7 +391,10 @@ def parallel_args(n, build=None, backend=None, loop_on=False) -> list[str]:
 def loop_drops_mtp(build, backend=None, loop=None) -> bool:
     """Does the Loop stand in for the draft layer?  Yes on the GGUF build (CUDA, Metal: Q4-LOOP has not run the MTP drafter together with --loop-adapter on the `strata` engine) and on a .strata tier
     on the standalone strata-q4-lite (the engine turns it off with the Loop); NOT on a .strata tier on a Mac (measured: MTP works there with the Loop).  The start has no `--mtp` and, where it needs
-    one (the GGUF pack), the plain `--spec 2`.  `loop` is the Loop file's path or None (Loop off: nothing changes)."""
+    one (the GGUF pack), the plain `--spec 2`.  `loop` is the Loop file's path or None (Loop off: nothing changes).
+    Opt-in fork override (#8481): STRATA_LOOP_MTP=1 keeps MTP active alongside Loop on GGUF CUDA."""
+    if os.environ.get("STRATA_LOOP_MTP", "").strip() == "1" and is_gguf_build(build):
+        return False
     return bool(loop) and loop_ready(build, backend) and (is_gguf_build(build) or uses_standalone_host(build, backend))
 
 

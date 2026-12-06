@@ -1911,6 +1911,7 @@ class OutputParser:
         # they were acts: only whitespace (or more calls) after them, then the end of the turn or `</think>`.  The
         # reasoning text before them is tracked (code fence, inline code, current line) to tell an act from a quote.
         self.pending: list[list] = []
+        self._pending_inline = False # #8057: True when pending started mid-line in reasoning (emit only at unclosed EOF, never before </think>)
         self.rescued = 0             # calls delivered from the reasoning
         self.notes: list[str] = []   # #4427: what was repaired in the arguments of the calls (a damaged JSON array or object)
         self.after_think = False     # #4077: the reasoning ended at a bare `</think>` (a second one in the answer is a stray)
@@ -2694,12 +2695,14 @@ class OutputParser:
                             return out
                         self.state, self.rbare = "rcall", True
                     elif self.buf.startswith(THINK_END):
-                        out += self._release(True)
+                        out += self._release(not self._pending_inline)
+                        self._pending_inline = False
                     elif CALL_START.startswith(self.buf) or THINK_END.startswith(self.buf) \
                             or (bare is None and self.recover and self.schemas and FUNC_START.startswith(self.buf)):
                         return out
                     else:
                         out += self._release(False)
+                        self._pending_inline = False
                     continue
                 i = self.buf.find(THINK_END)
                 tool = self.buf.find(CALL_START) if self.schemas else -1
@@ -2719,7 +2722,19 @@ class OutputParser:
                     if self._opener_ok():
                         self.buf = self.buf[tool:]
                         self.state = "rcall"
-                    else:                            # mid-sentence, in a fence or in inline code: a quote
+                    elif not self._in_code():        # #8057: inline `<tool_call><function=...>` inside thinking (outside code)
+                        after_tc = self.buf[tool + len(CALL_START):].lstrip()
+                        if not after_tc or FUNC_START.startswith(after_tc):
+                            self.buf = self.buf[tool:]
+                            return out
+                        if after_tc.startswith(FUNC_START):
+                            self.buf = self.buf[tool:]
+                            self.state = "rcall"
+                            self._pending_inline = True
+                        else:
+                            out.append(Event("reasoning", self._track(CALL_START)))
+                            self.buf = self.buf[tool + len(CALL_START):]
+                    else:                            # in a fence, inline code or indented block: a quote
                         out.append(Event("reasoning", self._track(CALL_START)))
                         self.buf = self.buf[tool + len(CALL_START):]
                     continue
