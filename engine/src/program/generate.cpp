@@ -26819,7 +26819,7 @@ int main(int argc, char** argv) {
                 for (int t = 1; t <= std::min<int>(o.spec, (int) strata::kernels::kVerifyLongT); ++t) {
                     if (any && !pm.test(t)) continue;
                     bool no_vram = false;
-                    if (!ver.prepare(t, no_vram, perr)) {
+                    if (!ver.prepare(t, p, no_vram, perr)) {
                         if (no_vram) continue;
                         std::fprintf(stderr, "strata generate: %s\n", perr.c_str());
                         return 1;
