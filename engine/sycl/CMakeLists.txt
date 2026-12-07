@@ -326,6 +326,13 @@ if(STRATA_SYCL_NO_ONEMKL)
 else()
   target_compile_options(strata_prefill PUBLIC -qmkl=sequential)
   target_link_options(strata_prefill PUBLIC -qmkl=sequential)
+  if(WIN32)
+    # #4712: on Windows -qmkl=sequential adds no import libs automatically; link oneMKL SYCL BLAS DLLs explicitly.
+    find_library(STRATA_MKL_SYCL_BLAS mkl_sycl_blas_dll HINTS $ENV{MKLROOT}/lib)
+    find_library(STRATA_MKL_ILP64 mkl_intel_ilp64_dll HINTS $ENV{MKLROOT}/lib)
+    find_library(STRATA_MKL_CORE mkl_core_dll HINTS $ENV{MKLROOT}/lib)
+    target_link_libraries(strata_prefill PUBLIC ${STRATA_MKL_SYCL_BLAS} ${STRATA_MKL_ILP64} ${STRATA_MKL_CORE})
+  endif()
 endif()
 target_link_libraries(strata_prefill PUBLIC strata_engine)
 

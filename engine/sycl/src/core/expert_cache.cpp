@@ -5,8 +5,10 @@
 #include <sycl/sycl.hpp>
 #include <dpct/dpct.hpp>
 #include "strata/sycl_queue.hpp"
+#include "strata/sycl_doorbell.hpp"
 #include "strata/core/expert_cache.hpp"
 #include "strata/core/uma.hpp"
+#include "strata/platform/memory.hpp"
 
 // #533's segmented cache uses CUDA's virtual memory management (cuMem*): not on HIP, neither the RDNA backend nor
 // the gfx906 compat build (PR #638), which compiles this file as HIP without STRATA_USE_HIP
@@ -178,6 +180,42 @@ size_t device_free_bytes() try {
             std::fprintf(stderr, "strata: the driver reports the whole card as free although this process holds %.2f GiB of it (Arc A750/i915 does this); sizing from the DRM fdinfo instead\n", (double) own / 1073741824.0);
         free_b = (size_t) (total_b - own);
     }
+#if defined(_WIN32)
+    // #4712: Windows Intel Arc iGPU (Lunar Lake 140V / Panther Lake B390): size from WDDM DXGI shared-memory
+    // budget capped by GlobalMemoryStatusEx available RAM minus STRATA_UMA_HEADROOM_GIB so the host never OOMs.
+    {
+        uint32_t did = 0;
+        try { did = (uint32_t) dpct::get_current_device().get_info<sycl::ext::intel::info::device::device_id>(); }
+        catch (...) { did = 0; }
+        uint64_t budget = 0, usage = 0;
+        bool integrated = false;
+        std::string why;
+        if (strata::platform::gpu_shared_memory_budget_intel(did, budget, usage, integrated, why) && integrated) {
+            strata::spin_waits_must_complete(true);
+            const uint64_t head = uma_headroom_bytes();
+            if (budget > usage + head && budget - usage - head > free_b) {
+                static std::atomic<bool> said{false};
+                if (!said.exchange(true))
+                    std::fprintf(stderr, "strata: integrated Arc: sizing from the WDDM shared-memory budget %.1f GiB"
+                                         " - %.1f GiB in use - %.1f GiB headroom\n",
+                                 (double) budget / 1073741824.0, (double) usage / 1073741824.0,
+                                 (double) head / 1073741824.0);
+                free_b = (size_t) (budget - usage - head);
+            }
+            const uint64_t avail = strata::platform::available_physical_memory();
+            if (avail > 0) {
+                const size_t cap = avail > head ? (size_t) (avail - head) : 0;
+                if (cap < free_b) {
+                    static std::atomic<bool> said_cap{false};
+                    if (!said_cap.exchange(true))
+                        std::fprintf(stderr, "strata: integrated Arc: capping cache budget to %.1f GiB available RAM - %.1f GiB headroom = %.1f GiB\n",
+                                     (double) avail / 1073741824.0, (double) head / 1073741824.0, (double) cap / 1073741824.0);
+                    free_b = cap;
+                }
+            }
+        }
+    }
+#endif
     return free_b;
 }
 catch (sycl::exception const &exc) {
