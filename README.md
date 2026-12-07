@@ -112,7 +112,7 @@ Cherry-picked from [@alesha-pro](https://github.com/alesha-pro)'s `sm_86` fork. 
 - **Loop + Speculation Opt-In & Standalone DFlash2 `head_native`** — inspired by [Niko1221/Strata#8481](https://github.com/Niko1221/Strata/issues/8481) ([@zacharyblasczyk](https://github.com/zacharyblasczyk)): adds `allow_loop_mtp` / `STRATA_LOOP_MTP=1` and lets `--draft dflash2 --draft-fallback none` with `STRATA_DF2_HEAD=native` start standalone without an MTP folder or `draft_vocab.bin`.
 
 ### Inspired by Basalt ([`jesdga95/basalt`](https://github.com/jesdga95/basalt))
-- **Windows Gaming CPU Governor (`STRATA_CPU_GOVERNOR=1`)** — inspired by [jesdga95/basalt#878](https://github.com/jesdga95/basalt/pull/878) ([@Schumi08](https://github.com/Schumi08)): sets Windows CPU expert-pool worker threads (`pool.cpp`) to `THREAD_PRIORITY_BELOW_NORMAL` + `50 us` spin cap.
+- **Windows Gaming CPU Governor (`STRATA_CPU_GOVERNOR=1`)** — inspired by [jesdga95/basalt#878](https://github.com/jesdga95/basalt/pull/878) ([@Schumi08](https://github.com/Schumi08)): sets Windows CPU expert-pool worker threads (`pool.cpp`) to `THREAD_PRIORITY_BELOW_NORMAL` + `50 us` spin cap. Proposed upstream as [#8557](https://github.com/Niko1221/Strata/issues/8557).
 - **Opt-In Per-Phase Answer Temperature (`STRATA_ANSWER_TEMP=<float>`)** — inspired by [jesdga95/basalt#1664](https://github.com/jesdga95/basalt/issues/1664) ([@bcesarx](https://github.com/bcesarx)): switches decode temperature immediately after `</think>`.
 
 ### Inspired by NInfer ([`Neroued/ninfer`](https://github.com/Neroued/ninfer))
