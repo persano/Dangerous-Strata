@@ -26,7 +26,7 @@ Stock Strata is already fast, but on VRAM-constrained and single-GPU RTX 3090 (`
   - **Qwen4 Full-VRAM Turbo (`:8085`, 256K, 24 GB VRAM, Loop OFF + DFlash2 + Knapsack + HC/KV):** **`297.6 tok/s`** decode (**+201.5%** vs Stock Full), **`3,563 tok/s`** prefill (`1.076 s` TTFT).
   - **Flash-Next `IQ1_M` (`:8080`, 256K, 24 GB VRAM, DFlash2 + HC/KV, NO Gov):** `70.0 -> 77.8 tok/s` (**+11.1%** decode), `15/16` vs Stock `14/16` tool/intel eval.
 
-- **Wave A+B (alesha-pro ports + 64-row windows + tuning flags), measured A/B against the previous binary on the same harness:** code-edit decode **+30%** (`~550 -> ~714 tok/s`, Turbo), plain decode **+3-5%**, cold prefill **+1-7%**, about **600 MiB less VRAM**, still **`16/16`** on Full, Turbo and Gaming. Every test, including the ideas I rejected, is in **[docs/DANGEROUS_STRATA_FINDINGS.md](docs/DANGEROUS_STRATA_FINDINGS.md)**.
+- **Wave A+B (alesha-pro ports + 64-row windows + tuning flags), measured A/B against the previous binary on the same harness:** code-edit decode **+30%** (`~550 -> ~714 tok/s`, Turbo), plain decode **+3-5%**, cold prefill **+1-7%**, about **250 MiB more VRAM** (the 64-row verify buffers), still **`16/16`** on Full, Turbo and Gaming. Every test, including the ideas I rejected, is in **[docs/DANGEROUS_STRATA_FINDINGS.md](docs/DANGEROUS_STRATA_FINDINGS.md)**.
 
 *(Note: **Both** Loop ON and Loop OFF Qwen4 profiles use **DFlash2 + Knapsack + HC/KV + CUDA 13.5** — you do **not** lose DFlash2 by keeping Loop ON. Loop + MTP is also unlocked via `allow_loop_mtp` / `STRATA_LOOP_MTP=1`, though Loop + DFlash2 beat Loop + MTP by `+33.5%` while using `208 MiB` less VRAM.)*
 
@@ -173,7 +173,7 @@ Cherry-picked from [@alesha-pro](https://github.com/alesha-pro)'s `sm_86` fork. 
 | **Flash-Next `IQ1_M` (`:8080`, 256K)** | **Dangerous Strata** · CUDA 13.5 · DFlash2 · HC/KV · Headroom 5 GiB · Gov OFF | `36.1 s` | **`1,975.7 tok/s`** (+1.0%) | **`1.950 s`** | **`77.8 tok/s`** (+11.1%) | `22,580 MiB` |
 
 ### Wave A+B A/B (`3.8K` code prompt + code-edit probe, same harness, Turbo, Loop OFF)
-The table above was measured with an older harness; this one compares binaries directly. Full detail in [docs/DANGEROUS_STRATA_FINDINGS.md](docs/DANGEROUS_STRATA_FINDINGS.md).
+The table above used a different 3.8K prompt (ending "Code only.", where DFlash2 accepts ~81% of drafts), so its decode numbers are higher and not comparable with this table. This one uses the "LRU cache with TTL expiry" prompt (~70% acceptance) and runs every binary on it back to back. On this prompt the old binary did 271–275 tok/s, not 297.6. Full detail in [docs/DANGEROUS_STRATA_FINDINGS.md](docs/DANGEROUS_STRATA_FINDINGS.md).
 
 | Build | Flags | Decode | Code-Edit Decode | Cold Prefill | VRAM |
 | :--- | :--- | :---: | :---: | :---: | :---: |

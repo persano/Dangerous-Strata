@@ -34,7 +34,8 @@ CUDA 13.5.37, MSVC 14.44. Model: Qwen4-35B-A3B `UD-IQ3_XXS` unless stated otherw
 | `w64_sh9on` | 64-row | as shipped but `SH9=1` | 273.2 | 710.5 | 3,830 | 21,440 MiB |
 
 Shipped config versus the old binary: decode **+3–5%**, code-edit **+30%** (≈550 → ≈714 tok/s), cold prefill
-**+1–7%**, VRAM about −600 MiB.
+**+1–7%**, VRAM about +250 MiB (21,448 vs 21,198 MiB for `base_again`). VRAM here is whole-GPU `nvidia-smi` read after each arm;
+the idle desktop baseline dropped ~850 MiB between arms 2 and 3, so compare against `base_again`, not the first `base` row.
 
 ## Findings
 
