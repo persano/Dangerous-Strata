@@ -7,7 +7,7 @@
 > Its sole goal is squeezing maximum decode/prefill throughput, prefix-cache reuse, tool-calling reliability, and desktop/gaming responsiveness out of **Qwen4-35B-A3B** (with **2-pass Loop + DFlash2**) and **Qwen3.8-Flash-Next** (`IQ1_M`) — combining **32 merged open upstream PRs** with cross-engine ideas inspired by **Basalt** and **NInfer**, plus an experimental **Windows Intel Arc / Lunar Lake SYCL** port.
 >
 > - **Not officially supported or endorsed by Strata.** Please do **not** open bug reports on `Niko1221/Strata` for issues occurring on this fork.
-> - **Testing scope:** Compiled and verified on **Windows 11 x64 + NVIDIA RTX 3090 (`sm_86`, 24 GB VRAM) + AMD Ryzen 7 5800X3D (AVX2, 32 GB RAM) + CUDA 13.5.37 / cuBLAS 13.10.0.20 / MSVC 14.44**. Other NVIDIA architectures (Turing `sm_75` via `#8467`, Ada/Blackwell), AVX-512 CPUs (Zen 5 / Ice Lake+ via `#8428`/`#8515`/`#8526`), Windows Intel Arc / Lunar Lake SYCL (`#4712`/`#7862`), Linux, macOS Metal, and AMD HIP are **not fully tested on hardware** by this fork's maintainer.
+> - **Testing scope:** Compiled and verified on **Windows 11 x64 + NVIDIA RTX 3090 (`sm_86`, 24 GB VRAM) + AMD Ryzen 7 5800X3D (AVX2, 32 GB RAM) + CUDA 13.5.37 / cuBLAS 13.10.0.20 / MSVC 14.44**. Other NVIDIA architectures (Turing `sm_75` via `#8467`, Ada/Blackwell), AVX-512 CPUs (Zen 5 / Ice Lake+ via `#8428`/`#8515`/`#8526`), Windows Intel Arc / Lunar Lake SYCL (`#4712`/`#7862`), Linux, macOS Metal, and AMD HIP have **not been fully tested on hardware by me**.
 > - **Branch layout:**
 >   - `bleeding-edge` *(default)* — curated `sm_86` + Turing + AVX-512 + Windows Intel SYCL + Qwen4/Flash-Next patch stack + local patches.
 >   - `main` — clean, unmodified mirror of `Niko1221/Strata@main` (`209be8e61`).
@@ -119,7 +119,7 @@ All core engine architecture and almost every optimization below comes from [**@
 | `STRATA_ANSWER_TEMP=<float>` | Off | Switch decode temperature right after `</think>` (Basalt `#1664`) |
 | `--qsa-photon` | Off | PHOTON-Hopfield Zero-Drop QSA residual for >64K long context (`#8511`; shrinks chunk size under tight VRAM) |
 
-### Exact Flags Active on Our Reference RTX 3090 Setup
+### Exact Flags Active on My RTX 3090 Setup
 - **Qwen4 Gaming (`:8084`, ~9.7 GB VRAM, Loop 2-pass ON + DFlash2 + Knapsack):**
   - **ON:** `STRATA_DF2_HEAD=native`, `STRATA_TOOL_ORDER=1`, `STRATA_HC_BF16TC=1`, `STRATA_KV_SHORT_FAST=1`, `STRATA_CPU_GOVERNOR=1`, Knapsack profile (`expert-profile-q4-knapsack-loop.bin`), `--draft-tap block-input --spec 4 --draft-conf 0.5`.
 - **Qwen4 Full-VRAM (`:8085`, 256K, Loop 2-pass ON + DFlash2 + Knapsack):**
