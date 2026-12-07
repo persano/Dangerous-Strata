@@ -160,7 +160,7 @@ Cherry-picked from [@alesha-pro](https://github.com/alesha-pro)'s `sm_86` fork. 
 - **Flash-Next `IQ1_M` (`:8080`, 256K, DFlash2):**
   - **ON:** `STRATA_L3_PF=1`, `STRATA_TOOL_ORDER=1`, `STRATA_HC_BF16TC=1`, `STRATA_KV_SHORT_FAST=1`, `STRATA_RESIDENT_HEADROOM_GIB=5`, upstream calibrated `expert-profile-coder.bin`.
   - **OFF (important!):** `STRATA_CPU_GOVERNOR` — Flash-Next runs `48%` of experts on CPU across 48 layers; enabling the `50 us` spin-cap governor cost `-15.1%` decode (`76.2 -> 64.7 tok/s`), so keep it **OFF** on Flash-Next.
-- **Kept opt-in across all profiles:** `STRATA_ANSWER_TEMP` (lets OpenCode/client control temperature), `--qsa-photon` (measured `-25%` prefill on Gaming due to `4096 -> 2048` chunk shrink), `STRATA_LOOP_MTP=1` (Loop + DFlash2 is faster and uses less VRAM).
+- **Kept opt-in across all profiles:** `STRATA_ANSWER_TEMP` (lets OpenCode/client control temperature; measured on Turbo: no accuracy or answer-speed gain, findings §13a), `reasoning_loop_recovery` (measured: no gain, and `"stop"` would cut correct answers, §13a), `--qsa-photon` (measured `-25%` prefill on Gaming due to `4096 -> 2048` chunk shrink), `STRATA_LOOP_MTP=1` (Loop + DFlash2 is faster and uses less VRAM).
 
 ---
 
@@ -236,7 +236,7 @@ cmake --build build-q4-sycl-lnl --target strata -j 4
 Mandatory Windows SYCL runtime env vars (`#5914`, `#4698`, `#4712`):
 `SYCL_UR_USE_LEVEL_ZERO_V2=0`, `STRATA_VERIFY_NO_HOST=0`, `STRATA_UMA_HEADROOM_GIB=6`, `ZES_ENABLE_SYSMAN=1`.
 
-Three SYCL fixes found and tested on an Arc 140V laptop are in this branch: the PLE rows are now gathered during decode when `STRATA_VERIFY_NO_HOST=1` runs with experts in the host mirror (before, output turned to garbage after about 15 tokens), Windows `icx` gets `/fp:precise` (it ignored `-fp-model=precise` and built device code with fast math), and the SYCL `DirectFile` / `PleReader` take the `os_cache` parameter from `#8456` (they did not compile). On that laptop the SYCL build decodes about as fast as llama.cpp Vulkan with the native MTP layer but prefills about half as fast; details in [`docs/DANGEROUS_STRATA_FINDINGS.md`](docs/DANGEROUS_STRATA_FINDINGS.md) §13. The first two fixes are proposed upstream as [#8639](https://github.com/Niko1221/Strata/pull/8639).
+Three SYCL fixes found and tested on an Arc 140V laptop are in this branch: the PLE rows are now gathered during decode when `STRATA_VERIFY_NO_HOST=1` runs with experts in the host mirror (before, output turned to garbage after about 15 tokens), Windows `icx` gets `/fp:precise` (it ignored `-fp-model=precise` and built device code with fast math), and the SYCL `DirectFile` / `PleReader` take the `os_cache` parameter from `#8456` (they did not compile). On that laptop the SYCL build decodes about as fast as llama.cpp Vulkan with the native MTP layer but prefills about half as fast; details in [`docs/DANGEROUS_STRATA_FINDINGS.md`](docs/DANGEROUS_STRATA_FINDINGS.md) §13. The first two fixes are proposed upstream as [#8639](https://github.com/Niko1221/Strata/pull/8639). The branch also carries upstream [#8633](https://github.com/Niko1221/Strata/pull/8633) by [@PixelDroid19](https://github.com/PixelDroid19): plain SYCL decode without a drafter runs one token per round instead of two with an empty draft (not compiled here).
 
 ---
 
