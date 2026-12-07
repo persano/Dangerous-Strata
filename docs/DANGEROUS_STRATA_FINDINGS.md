@@ -234,9 +234,9 @@ Turbo run was about 3% slower than in §11 (Teams was open in the background), s
 | 2 | Upstream PR #8605 | read the diff | HIP-only, and conflicts with my 4-K/V drafter pack layout; the 2060 uses the scalar attention path that `STRATA_Q4_OPT` already covers | **Dropped** |
 | 3 | Tile 6 (int8 tensor-core experts) on the UD-IQ3_XXS pairs (IQ3_XXS / IQ3_S, IQ3_S / IQ4_XS) | two entries added to `i8t_pair` (branch `wip/i8t-iq3`); the kernels already compile for these formats | with the fused prompt kernels off: cold prefill 4,146 vs 3,541 / 3,503 tok/s on the dp4a tiles (+17%). Against the shipped default (fused kernels): 4,146 vs about 4,130 prefill, code edit 647 vs about 688 (-6%) | **Not shipped**: the fused kernels already match it on prefill and win on edits. This answers §12 item 10 for my pack |
 | 4 | Idle VRAM release (§12 item 11) | already in the server: `idle_unload_s` in the config or `--idle-unload` | Gaming, 60 s idle: VRAM 10,358 -> 1,748 MiB; the next request reloads (38.5 s to first token), the one after is 0.05 s | **Opt-in**, documented; no code needed |
-| 5 | Loop breaker (§12 item 12) | already in the server: `reasoning_loop_recovery` ("stop" or "recover"; checks every 512 tokens, 25% repeated 12-word passages) | My 16-task eval caps answers at 512 tokens, so it never triggers there; "recover" also needs a "Reasoning effort is set to xhigh/high" sentence in the system prompt | **Opt-in**, unmeasured; cost is one text scan every 512 tokens |
+| 5 | Loop breaker (§12 item 12) | already in the server: `reasoning_loop_recovery` ("stop" or "recover"; checks every 512 tokens, 25% repeated 12-word passages) | My 16-task eval caps answers at 512 tokens, so it never triggers there; "recover" also needs a "Reasoning effort is set to xhigh/high" sentence in the system prompt | **Measured (§13a), keep off**: no accuracy or speed gain; `"stop"` would have cut 3 of 8 correct answers |
 | 6 | Fork tip: `presence_penalty` 1.5 against thinking loops | 16-task eval, Turbo, greedy, with and without | 15/16 vs 16/16 (I4 fails), tok/s the same (232.9 vs 232.8) | **Not a default**; the loop breaker already raises it to 1.5 only during a recovery |
-| 7 | Fork tip: separate answer temperature | already in the fork: `STRATA_ANSWER_TEMP` (patch 04) | needs sampled runs over many seeds; my eval is greedy | Not measured |
+| 7 | Fork tip: separate answer temperature | already in the fork: `STRATA_ANSWER_TEMP` (patch 04) | needs sampled runs over many seeds; my eval is greedy | **Measured (§13a), keep off**: 27/36 vs 26/36 accuracy, answer speed +1%, tool calls 30/30 in both |
 | 8 | Arc 140V (Core Ultra 7 258V) SYCL report | a review run on the laptop against `bleeding-edge` before these merges | three bugs found and fixed there: (a) with `STRATA_VERIFY_NO_HOST=1` and experts spilling to the pinned host mirror, `verify.cpp` never gathered the PLE rows during decode, so output collapsed after about 15 tokens; (b) `icx` on Windows is `clang-cl` and ignored `-fp-model=precise`, so device code built with fast math (36/36 `native_multi_parity` failures); (c) the SYCL copies of `DirectFile` / `PleReader` lacked the `os_cache` parameter from #8456 and did not compile | **Merged** (commit after the PR merge); not compiled on my PC (no oneAPI), tested on the laptop by the reporter. (a) and (b) are upstream PR [#8639](https://github.com/Niko1221/Strata/pull/8639); the pipelined verify path (`pl_launch` / `service`, issue #8601) does not have this bug as far as I can read: its `gather_ple` runs in both the all-resident and the per-layer branch, with no `STRATA_VERIFY_NO_HOST` gate (code reading only, not run). Upstream #8633 (cherry-picked) keeps plain SYCL decode without a drafter at T=1 windows; it was T=2 with an empty draft every round (+14.6% decode on an A770, the author's number) |
 | 9 | Upstream #8443 (closed): persistent single-launch MoE kernel `pk_moe_q4`, which its author suggested re-testing on GPUs without PDL such as `sm_86` | applied on branch `wip/pk-moe`, built only `native_grouped_parity`, ran `--pk-only --bench` twice on the RTX 3090 (synthetic, 8 tokens, 28 groups, per layer) | bitwise equal to the current kernels (0 failures), but slower: Q4_K/Q5_K 108.4 -> 132.5 / 142.4 us per layer (+22% / +31%), Q5_K/Q6_K 120.5 -> 210.1 (+74%), Q4_K/Q6_K 109.0 -> 154.2 / 156.5 (+40% / +44%) | **Dropped.** Missing PDL is not what limits these kernels on the 3090, so porting it to the IQ3_XXS / IQ3_S / IQ4_XS experts of my configs (where it never launches today) is not worth it |
 
@@ -247,6 +247,40 @@ prefill gap to IQ4_XS (type 23) missing from the Xe2 int8 ESIMD expert path (`ok
 (`STRATA_PF_XMX=2`) being off by default, and staging copies of host-mirror experts on a unified-memory iGPU. The
 cheap next steps there are `STRATA_PF_XMX=2` and UD-IQ3_XXS (whose formats the int8 ESIMD path already covers); the
 rest (zero-copy mirror, IQ4_XS in ESIMD, a grouped small-batch kernel) is larger work I have not started.
+
+### 13a. Loop recovery and answer temperature, measured (2026-12-07)
+
+Setup: Turbo bleeding on the 3090, thinking on, effort high, `max_tokens` 16384. Twelve problems with known answers
+(digit counts and digit sums of large powers, a 9-digit product, prime count, coin change, a knights-and-knaves puzzle,
+a Python trace, a modular power), each run greedy once and at temperature 0.55 with three seeds. 0.55 is OpenCode's
+built-in default for Qwen models; my OpenCode config sets none. The tool-call stress used five tool tasks at
+temperature 1.0 with six seeds. Script: `scripts/Run-LoopAnswerTemp.py`, summary: `scripts/analyze-loopat.py`, logs in
+`logs/loopat/`.
+
+Runs are not paired. The same seed reproduces only for the first request after a server start; later requests drift
+after a few hundred tokens, with or without the prompt cache. Each arm is therefore a separate sample, and differences
+of one or two answers out of 48 are noise.
+
+Decision rule, set before running: suggest `reasoning_loop_recovery: "recover"` if it rescues at least half of the
+looping runs at no cost elsewhere; suggest `STRATA_ANSWER_TEMP` if accuracy is no worse and answer speed is at least 5%
+higher.
+
+| Arm | Correct (greedy + 0.55) | Hit the 16K cap | Loop detector fired (correct among them) | Mean tokens | Answer speed (median) |
+|---|---|---|---|---|---|
+| A: baseline | 8/12 + 26/36 = 34/48 | 0 | 8 (3) | 6,920 | 274–283 |
+| B: `reasoning_loop_recovery: "recover"` | 9/12 + 27/36 = 36/48 | 2 | 9 (5); the server logged 10 recoveries | 6,980 | 278–282 |
+| C: `STRATA_ANSWER_TEMP=0` (0.55 only) | 27/36 | 3 | 10 (6) | 7,319 | 277 |
+| Tool calls at temperature 1.0 | A: 30/30, C: 30/30 | | | | |
+
+- At these settings the model never loops forever: no baseline run hit the cap. What the detector sees is repeated
+  re-verification of long arithmetic, which ends on its own, and 3 of the 8 baseline runs it flagged were correct.
+  `"stop"` would have thrown those answers away. `"recover"` was 2 answers better, which is within the noise, and it
+  does not shorten replies. The scan itself costs about 17 ms on 30,000 words, once every 512 tokens (under 1%).
+- `STRATA_ANSWER_TEMP=0` changed neither accuracy nor answer speed: the DFlash2 acceptance gain from a greedy answer is
+  too small to see. The switch log line appeared in 21 of the 33 runs that closed their thinking (all 30 tool runs); I did not trace the
+  other 12. Tokens after `</think>` in the same verify window still use the old temperature.
+- Verdict: both stay off. Neither meets its bar. `"recover"` is harmless if someone sees real endless loops (for
+  example with greedy decoding on very long arithmetic, as upstream #1753 describes).
 
 ## Final quality check (shipped configs, 16-task eval, greedy)
 
