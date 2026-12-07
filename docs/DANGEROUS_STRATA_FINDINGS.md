@@ -132,7 +132,7 @@ Upstream status (checked 2026-12-07 against `Niko1221/Strata` main `209be8e61`, 
   #8197 (alesha-v3 looped Qwen4), #8464 (keep Loop on under file aliases), #8403 (Loop silently off on a 3090 when `model_name` changes).
 - I opened both fixes upstream on 2026-12-07, each on a clean branch from main: [#8548](https://github.com/Niko1221/Strata/pull/8548)
   (value-head order, authored by Alex Iordanescu) and [#8549](https://github.com/Niko1221/Strata/pull/8549) (stride, using
-  `g.ssm_conv_channels`, credited to @ambu50). That build loads the shipped Loop file and gives bit-identical logits to the build without the fixes.
+  `g.ssm_conv_channels`, credited to @ambu50). That build loads the shipped Loop file and gives bit-identical logits to the build without the fixes. HIP compiles the same `loop_adapter.cu` and `prefill.cpp`, so both fixes cover it; SYCL and Metal link `loop_adapter_stub.cpp` (no Loop), so they are unaffected.
 
 ### 10. PR14 (keep the expert cache at its planned size) is neutral here
 
