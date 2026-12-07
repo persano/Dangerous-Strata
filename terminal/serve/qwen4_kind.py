@@ -178,6 +178,13 @@ def split_config(cfg: dict) -> dict:
     return inner
 
 
+def _loop_build(cfg: dict | None, args) -> str | None:
+    """The known Qwen4 build for Loop: the model name when known, else the exact build filename the engine will load."""
+    from strata_control import qwen4_family
+    cfg = cfg or {}
+    return qwen4_family.build_of_model_name(cfg.get("model_name")) or qwen4_family.build_of_file(qwen4_family.model_arg(args))
+
+
 def extra_args(cfg: dict, base_args: list, exe: str | None = None, *, announce: bool = True) -> list:
     """The flags to add to the generic start's arguments, and the arguments `base_args` without a picture reader the engine cannot use: returns the full list.  The sidecar (Auto and On
     pass it; Off or no key: nothing) and the Loop file (only when its key is there) go in as qwen4_family says; pictures stay only on an engine that reads them."""
@@ -241,17 +248,17 @@ def extra_args(cfg: dict, base_args: list, exe: str | None = None, *, announce: 
                                                  mac_gguf=bool(gguf) and be == "metal")
     loop = cfg.get(qwen4_family.LOOP_CONFIG_KEY)
     backend = cfg.get("backend") or "cuda"
-    if not qwen4_family.loop_ready(build, backend):                      # Loop is coming for this build on this backend: an old config's key and flags are ignored
+    if not qwen4_family.loop_ready(loop_build, backend):                  # Loop is coming for this build on this backend: an old config's key and flags are ignored
         if loop or any(f in args for f in qwen4_family.ALL_LOOP_FLAGS):
             args = _without(args, qwen4_family.ALL_LOOP_FLAGS)
             if announce:
-                print(f"[strata] Qwen4-35B-A3B: {qwen4_family.loop_coming_note(build, backend)}", flush=True)
+                print(f"[strata] Qwen4-35B-A3B: {qwen4_family.loop_coming_note(loop_build, backend)}", flush=True)
         loop = None
     if not loop:                                                        # Loop is OFF (the key is the one switch: absent = off): no Loop flag of either spelling reaches the engine, whoever wrote it (args, user_args, an earlier On)
         args = _without(args, qwen4_family.ALL_LOOP_FLAGS)
     args = _without(args, (qwen4_family.ENGINE_LOOP_DIRECT_FLAG,))       # no engine takes --loop-direct-t1 (an older setup wrote it into the arguments): it is the server's own option (loop_direct_default)
     if loop and Path(str(loop)).is_file():                               # (setup also writes the flags into the arguments: then they are there already, once; a flag the person wrote is kept)
-        add = qwen4_family.loop_engine_args(loop, build, be)
+        add = qwen4_family.loop_engine_args(loop, loop_build, be)
         pairs, i = [], 0
         while i < len(add):                                              # [flag, value] pairs
             pairs.append(add[i:i + 2])
@@ -531,11 +538,11 @@ def strata_engine_args(cfg: dict, exe: str | None = None, *, announce: bool = Tr
     else:
         loop = cfg.get(qwen4_family.LOOP_CONFIG_KEY)                    # Loop ready here: the config's key (setup, `strata launch --loop on`) becomes the engine's two flags, once
         if loop and Path(str(loop)).is_file() and qwen4_family.ENGINE_FILE_FLAGS["loop"] not in out:
-            out = _without(out, qwen4_family.ALL_LOOP_FLAGS) + qwen4_family.loop_engine_args(loop, build)
+            out = _without(out, qwen4_family.ALL_LOOP_FLAGS) + qwen4_family.loop_engine_args(loop, loop_build)
             if announce:
                 print(f"[strata] Qwen4-35B-A3B: {qwen4_family.LOOP_WORDS}", flush=True)
     loop_file = cfg.get(qwen4_family.LOOP_CONFIG_KEY)
-    loop_on = qwen4_family.loop_drops_mtp(build, cfg.get("backend"), loop_file and Path(str(loop_file)).is_file() and loop_file)
+    loop_on = qwen4_family.loop_drops_mtp(loop_build, cfg.get("backend"), loop_file and Path(str(loop_file)).is_file() and loop_file)
     if loop_on and ("--mtp" in out or cfg.get(qwen4_family.MTP_CONFIG_KEY)):      # Loop on: the standalone host turns the draft layer off itself, so the start does not send both
         out = _without(out, ("--mtp", "--spec"))
         if announce:
