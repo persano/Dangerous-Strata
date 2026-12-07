@@ -151,6 +151,10 @@ inline void spin_host_waits_expected(bool on) { if (on) spin_host_waits_flag() =
 //   battlemage    the device is a B-series card (only asked when there is no driver name)
 //   host_waits    spin_host_waits_flag(): a stage waits for the host (CPU-served experts, device plan with non-resident experts)
 //   long_drafts   spin_long_drafts_flag(): a --spec run without the MTP layer
+// #4712: integrated Windows Intel Arc iGPU (Lunar Lake 140V / Panther Lake B390) computes spilled experts on CPU
+// and waits for them at every layer; waits must complete rather than expiring at the 20,000-read discrete bound.
+inline std::atomic<bool>& spin_waits_must_complete_flag() { static std::atomic<bool> f{false}; return f; }
+inline void spin_waits_must_complete(bool on) { spin_waits_must_complete_flag() = on; }
 inline uint32_t spin_bound_for(long env_override, const std::string& driver, bool battlemage, bool host_waits, bool long_drafts) {
     if (env_override > 0) return (uint32_t) env_override;
 #ifdef STRATA_SYCL_SPIN_MAX
@@ -158,7 +162,7 @@ inline uint32_t spin_bound_for(long env_override, const std::string& driver, boo
     return STRATA_SYCL_SPIN_MAX;
 #else
     if (driver == "xe") return host_waits ? 1000000u : 20000u;
-    if (driver.empty() && battlemage) return long_drafts ? 2000000u : 20000u;
+    if (driver.empty() && battlemage && !spin_waits_must_complete_flag().load()) return long_drafts ? 2000000u : 20000u;
     return 2000000u;
 #endif
 }
