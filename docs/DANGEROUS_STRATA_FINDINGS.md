@@ -122,6 +122,14 @@ mixers), which never reaches that code. Old and new binaries produce **bit-ident
 4,995 positions) on both the Gaming and Full configs, and identical speed. I merged them anyway: they fix the other
 adapter format and cost nothing.
 
+Upstream status (checked 2026-12-07 against `Niko1221/Strata` main `209be8e61`, open PRs and issues):
+- Value-head order: upstream fixed it for **Metal only** (`c85300891`, `loop_vhead_tile` in `engine/metal/src/engine/loop.inc`).
+  The CUDA `loop_adapter.cu` on main still uploads in HF order. The only CUDA fix is alesha-pro's `pr16` branch, which was never opened upstream.
+  PR #7610 (Looped Qwen3.8-27B) carries its own `permute_hf_to_gguf_vhead_rows` for its adapter path, but not for `upload_folded_lora`.
+- `kGdnQkv` stride: main still passes `C` (`engine/src/prefill/prefill.cpp:5398`). No open PR or issue mentions it.
+- Related open work on Loop, none of which touches either bug: #8336 (Loop with `--batch > 0`, five batch-path gaps),
+  #8197 (alesha-v3 looped Qwen4), #8464 (keep Loop on under file aliases), #8403 (Loop silently off on a 3090 when `model_name` changes).
+
 ### 10. PR14 (keep the expert cache at its planned size) is neutral here
 
 Cold prefill with and without it: 3,832 vs 3,803 tok/s (Turbo), 2,589 vs 2,571 tok/s (Gaming); decode and code-edit
