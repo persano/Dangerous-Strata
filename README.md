@@ -32,11 +32,11 @@ Stock Strata is already fast, but on VRAM-constrained and single-GPU RTX 3090 (`
 
 ---
 
-## Credits & Merged Upstream PRs (32 Merged + 1 Windows SYCL Port)
+## Credits & Merged Upstream PRs (35 Merged + 1 Windows SYCL Port)
 
 All core engine architecture and almost every optimization below comes from [**@Niko1221**](https://github.com/Niko1221) and the Strata contributors. Full credit to every author below (sorted by PR number):
 
-### Merged Engine PRs (25)
+### Merged Engine PRs (27)
 | PR | Author | What It Brings |
 | :--- | :--- | :--- |
 | [Niko1221/Strata#8159](https://github.com/Niko1221/Strata/pull/8159) | [@safzanpirani](https://github.com/safzanpirani) | Opt-in `STRATA_HC_BF16TC=1` (2.3x faster BF16 hyper-connection read on `sm_80+`) & `dense_i8_tc` shape gate |
@@ -64,6 +64,8 @@ All core engine architecture and almost every optimization below comes from [**@
 | [Niko1221/Strata#8518](https://github.com/Niko1221/Strata/pull/8518) | [@osnoser1](https://github.com/osnoser1) | CUDA fused `IQ1_M` gate/up prefill kernel and `cp.async` weight staging for `IQ1_M`/`IQ2_*` |
 | [Niko1221/Strata#8526](https://github.com/Niko1221/Strata/pull/8526) | [@osnoser1](https://github.com/osnoser1) | `cpu/iq_avx512`: vector `tab16_u32` for `IQ3`, `VPOPCNTDQ` signs for `nt>=2`, 2-row `dot_rows_x` |
 | [Niko1221/Strata#8528](https://github.com/Niko1221/Strata/pull/8528) | [@osnoser1](https://github.com/osnoser1) | Apply `fuse_head_gr` in `mix_q8` branch and deduplicate MTP `Q8_1` quantization |
+| [Niko1221/Strata#8570](https://github.com/Niko1221/Strata/pull/8570) | [@syiol](https://github.com/syiol) | Fix native expert dispatch in fused multi-slot MTP drafting |
+| [Niko1221/Strata#8603](https://github.com/Niko1221/Strata/pull/8603) | [@MoFaye](https://github.com/MoFaye) | `IQ4_XS` S27 gate/up, opt-in `STRATA_Q4_GU_RPW`, skip the dead SwiGLU store |
 
 ### Merged Frontend & Qwen4 Tool-Parser PRs (6)
 | PR | Author | What It Brings |
@@ -75,11 +77,12 @@ All core engine architecture and almost every optimization below comes from [**@
 | [Niko1221/Strata#8469](https://github.com/Niko1221/Strata/pull/8469) | [@AIandI0x1](https://github.com/AIandI0x1) | Stop Qwen4 launcher from dropping the engine's drafting flags |
 | [Niko1221/Strata#8505](https://github.com/Niko1221/Strata/pull/8505) | [@57ar7up-singularity](https://github.com/57ar7up-singularity) | Preserve `ignore_merges` when loading pack tokenizers |
 
-### Experimental Windows Intel Arc / Integrated GPU SYCL Port (1 Merged + 1 Ported)
+### Experimental Windows Intel Arc / Integrated GPU SYCL Port (2 Merged + 1 Ported)
 | PR | Author | What It Brings |
 | :--- | :--- | :--- |
 | [Niko1221/Strata#4712](https://github.com/Niko1221/Strata/pull/4712) | [@yangweijie](https://github.com/yangweijie) | Ported Windows Intel Arc & integrated Arc iGPU (`Lunar Lake 140V` / `Panther Lake B390`) shared-memory DXGI budget (`gpu_shared_memory_budget_intel` + `available_physical_memory`), `spin_waits_must_complete` anti-crash guard, Win32 oneMKL linking, and MSVC `<minwindef.h>`/`<rpcndr.h>` macro guards (`OUT`/`small`). *(Note: `#3729` by [@sashebalchev](https://github.com/sashebalchev) for `ext_oneapi_is_integrated_gpu` is already present in `engine/sycl/include/dpct/device.hpp`.)* |
 | [Niko1221/Strata#7862](https://github.com/Niko1221/Strata/pull/7862) | [@iamkrazee](https://github.com/iamkrazee) | Parameterize SYCL QSA merge head count for Qwen4 (`q4_lite`) & support `format=native` MTP experts (merged cleanly) |
+| [Niko1221/Strata#8484](https://github.com/Niko1221/Strata/pull/8484) | [@Archmonger](https://github.com/Archmonger) | SYCL DFlash2 geometry parameterized so the Qwen4 `q4_lite` drafter loads on Intel GPUs (not compiled on my build PC) |
 
 ### Ported From [alesha-pro/Strata](https://github.com/alesha-pro/Strata) (Wave A, 20 Commits)
 Cherry-picked from [@alesha-pro](https://github.com/alesha-pro)'s `sm_86` fork. Authors kept in `git log`; [@RustingStudio](https://github.com/RustingStudio) pointed me to it and verified the idea.
@@ -143,6 +146,8 @@ Cherry-picked from [@alesha-pro](https://github.com/alesha-pro)'s `sm_86` fork. 
 | `STRATA_GDN_SPLIT=16` | alesha-pro (`#8311`) | Auto | Batched GDN QFUSE group split |
 | `--lookup-max-t 64` | Upstream | `16` | Let SuffixDrafter fill the 64-row verify window (needs a `-DSTRATA_WINDOW_MAX_T=64` build) |
 | `--qsa-photon` | PR `#8511` | Off | PHOTON-Hopfield Zero-Drop QSA residual for >64K long context (shrinks chunk size under tight VRAM) |
+| `idle_unload_s` (server config) / `--idle-unload` | Upstream | Off | Unload the model after N idle seconds and give the VRAM back (Gaming: 10.4 GB -> 1.7 GB after 60 s; the next request waits about 39 s for the reload) |
+| `reasoning_loop_recovery` (server config) | Upstream | Off | `stop` or `recover` when the thinking repeats itself (checked every 512 tokens) |
 
 ### Exact Flags Active on My RTX 3090 Setup
 - **Qwen4 Gaming (`:8084`, 64K, 15 GB reserve, Loop ON + DFlash2 + Knapsack):**
@@ -230,6 +235,8 @@ cmake --build build-q4-sycl-lnl --target strata -j 4
 ```
 Mandatory Windows SYCL runtime env vars (`#5914`, `#4698`, `#4712`):
 `SYCL_UR_USE_LEVEL_ZERO_V2=0`, `STRATA_VERIFY_NO_HOST=0`, `STRATA_UMA_HEADROOM_GIB=6`, `ZES_ENABLE_SYSMAN=1`.
+
+Three SYCL fixes found and tested on an Arc 140V laptop are in this branch: the PLE rows are now gathered during decode when `STRATA_VERIFY_NO_HOST=1` runs with experts in the host mirror (before, output turned to garbage after about 15 tokens), Windows `icx` gets `/fp:precise` (it ignored `-fp-model=precise` and built device code with fast math), and the SYCL `DirectFile` / `PleReader` take the `os_cache` parameter from `#8456` (they did not compile). On that laptop the SYCL build decodes about as fast as llama.cpp Vulkan with the native MTP layer but prefills about half as fast; details in [`docs/DANGEROUS_STRATA_FINDINGS.md`](docs/DANGEROUS_STRATA_FINDINGS.md) §13.
 
 ---
 

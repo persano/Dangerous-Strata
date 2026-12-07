@@ -193,15 +193,15 @@ opt-in prototype only if the bound is at least 5% end to end on agent turns. Oth
 | 1 | DFlash2 causal block attention (`STRATA_DF2_ATTN_MODE`) | upstream PR #7810 (also in Sisyphbaous' 4070-laptop patches) | the RadixArk Qwen4 drafter config says `is_causal: true`; my tree ran it non-causal only | +2–3% claimed on a 3090 | no (different drafts) | low | **Measured, rejected**: Turbo decode 263.9 / 263.6 causal vs 277.7 / 275.6 non-causal (nc, c, c, nc order; −4.7%), code-edit −0.5%; Gaming decode is bimodal noise (115–140 in both arms), Gaming code-edit 292 vs 308 (−5%). Kept on branch `wip/df2-causal`, not merged |
 | 2 | Grammar jump-forward for XML tool calls | llama.cpp, SGLang, vLLM | tool turns | see below | yes | high | **Measured, not built** (below 5%) |
 | 3 | Radix prefix cache | SGLang | agent turns, sub-agents | see below | yes | high | **Measured, not built** (below 5%) |
-| 4 | #8484 SYCL DFlash2 geometry | Archmonger fork = upstream PR | the 258V: `engine/sycl/src/core/dflash2.cpp` refuses any geometry but Flash-Next's, so the Qwen4 drafter cannot load | enables DFlash2 on the 258V | yes | low | Deferred merge, with #8570 / #8603 / #8605 |
+| 4 | #8484 SYCL DFlash2 geometry | Archmonger fork = upstream PR | the 258V: `engine/sycl/src/core/dflash2.cpp` refuses any geometry but Flash-Next's, so the Qwen4 drafter cannot load | enables DFlash2 on the 258V | yes | low | **Merged** 2026-12-07 with #8570 / #8603 (#8605 dropped); see §13 |
 | 5 | #8211 consolidated Qwen4 CUDA stack | upstream | the maintainer takes it instead of #8341 | sync | — | medium | On the next sync, repack the DFlash2 pack (#8211 keeps 2 K/V heads, my pack repeats them to 4) |
 | 6 | GDN decode fusions | llama.cpp #33868, ExLlamaV3 #679 / #680 | decode | none | — | — | Redundant: Strata has fused conv / step / split / megakernel GDN paths |
 | 7 | Hot PLE rows in RAM | llama.cpp #33976 | Gemma-style PLE models | none | — | — | Redundant: `--ple-row-cache` |
 | 8 | DFlash drafter layer-input source | llama.cpp #33879, SGLang #55681, vLLM #72364, Splash #951 | DFlash2 | none | — | — | Redundant: `--draft-tap block-input` |
 | 9 | fp32 GDN state replay | vLLM #71166 | GDN | none | — | — | Redundant: Strata's GDN state is fp32 |
-| 10 | int8 tensor-core grouped MoE prefill | seppia (BSL 1.1, ideas only) | cold prefill (mine 3,785 tok/s on Turbo) | their 3090 claim: 7,706 vs 2,846 on UD-IQ4_XS | no | high | Idea; needs approval (large) |
-| 11 | Idle VRAM release (`--idle-sleep`) | extensa | Gaming profile | VRAM back to games when idle | — | medium | Idea; code change |
-| 12 | Repetition / loop breaker in the main Qwen4 engine | Speedy, ignis, Strata inkling2 #6620 | long thinking | quality | — | medium | Idea; code change |
+| 10 | int8 tensor-core grouped MoE prefill | seppia (BSL 1.1, ideas only) | cold prefill (mine 3,785 tok/s on Turbo) | their 3090 claim: 7,706 vs 2,846 on UD-IQ4_XS | no | high | Measured in §13 for the existing tile 6 kernel: no gain over the fused default |
+| 11 | Idle VRAM release (`--idle-sleep`) | extensa | Gaming profile | VRAM back to games when idle | — | medium | Already in the server (`idle_unload_s`); opt-in, see §13 |
+| 12 | Repetition / loop breaker in the main Qwen4 engine | Speedy, ignis, Strata inkling2 #6620 | long thinking | quality | — | medium | Already in the server (`reasoning_loop_recovery`); opt-in, see §13 |
 | 13 | #8617 / #8562 prompt-cache hit-rate fixes | upstream PRs | alternating chats / spent thinking budget | small (see radix below) | yes | low | Skip for now |
 | 14 | Forks lask3802, GowayLee, Noir-Lime, multi-GPU and V100 / P40 / P100 forks | forks | — | none for one 3090 / 2060 / 258V | — | — | Skip (upstream already or other hardware) |
 
@@ -222,6 +222,30 @@ first rejected token sits in a span the Qwen4 XML tool-call grammar forces (`
 optional tags too gives 34 rounds and 5.4%, a ceiling that jump-forward would not reach, since the forced tokens still
 pass through the target. The drafter accepts about 37% of drafts on tool-call turns against about 66% on plain chat, but
 the misses are on arguments (paths, commands) that no grammar fixes. JSON errors stay at 0 in every eval.
+
+### 13. Deferred upstream PRs, tile 6 on IQ3, and the §12 ideas and fork tips, measured (2026-12-07)
+
+All speed numbers are on my RTX 3090, ABBA order, with the bleeding flags and `--lookup-max-t 64`. In this session every
+Turbo run was about 3% slower than in §11 (Teams was open in the background), so only numbers within one table compare.
+
+| # | Item | What I ran | Result | Verdict |
+| :-: | :--- | :--- | :--- | :--- |
+| 1 | Upstream PRs #8570, #8603, #8484 | `q4_lite` and `main` rebuilt with them, against the shipped build | Turbo decode 277.6 / 276.2 vs 275.9 / 278.8 tok/s, cold 9K prefill 4,135 / 4,133 vs 4,120 / 4,121, code edit 689 / 688 vs 684 / 691, I2 the same. Flash-Next (warm cache): decode 80.5 / 90.9 vs 89.6 / 87.7 (run-to-run noise), cold prefill 2,073 / 2,069 vs 2,086 / 2,056, code edit 141 / 140 vs 143 / 124, I2 all pass | **Merged**: neutral here; they help other builds (#8484 makes the SYCL DFlash2 accept the Qwen4 drafter geometry; compiled for CUDA only here, SYCL untested) |
+| 2 | Upstream PR #8605 | read the diff | HIP-only, and conflicts with my 4-K/V drafter pack layout; the 2060 uses the scalar attention path that `STRATA_Q4_OPT` already covers | **Dropped** |
+| 3 | Tile 6 (int8 tensor-core experts) on the UD-IQ3_XXS pairs (IQ3_XXS / IQ3_S, IQ3_S / IQ4_XS) | two entries added to `i8t_pair` (branch `wip/i8t-iq3`); the kernels already compile for these formats | with the fused prompt kernels off: cold prefill 4,146 vs 3,541 / 3,503 tok/s on the dp4a tiles (+17%). Against the shipped default (fused kernels): 4,146 vs about 4,130 prefill, code edit 647 vs about 688 (-6%) | **Not shipped**: the fused kernels already match it on prefill and win on edits. This answers §12 item 10 for my pack |
+| 4 | Idle VRAM release (§12 item 11) | already in the server: `idle_unload_s` in the config or `--idle-unload` | Gaming, 60 s idle: VRAM 10,358 -> 1,748 MiB; the next request reloads (38.5 s to first token), the one after is 0.05 s | **Opt-in**, documented; no code needed |
+| 5 | Loop breaker (§12 item 12) | already in the server: `reasoning_loop_recovery` ("stop" or "recover"; checks every 512 tokens, 25% repeated 12-word passages) | My 16-task eval caps answers at 512 tokens, so it never triggers there; "recover" also needs a "Reasoning effort is set to xhigh/high" sentence in the system prompt | **Opt-in**, unmeasured; cost is one text scan every 512 tokens |
+| 6 | Fork tip: `presence_penalty` 1.5 against thinking loops | 16-task eval, Turbo, greedy, with and without | 15/16 vs 16/16 (I4 fails), tok/s the same (232.9 vs 232.8) | **Not a default**; the loop breaker already raises it to 1.5 only during a recovery |
+| 7 | Fork tip: separate answer temperature | already in the fork: `STRATA_ANSWER_TEMP` (patch 04) | needs sampled runs over many seeds; my eval is greedy | Not measured |
+| 8 | Arc 140V (Core Ultra 7 258V) SYCL report | a review run on the laptop against `bleeding-edge` before these merges | three bugs found and fixed there: (a) with `STRATA_VERIFY_NO_HOST=1` and experts spilling to the pinned host mirror, `verify.cpp` never gathered the PLE rows during decode, so output collapsed after about 15 tokens; (b) `icx` on Windows is `clang-cl` and ignored `-fp-model=precise`, so device code built with fast math (36/36 `native_multi_parity` failures); (c) the SYCL copies of `DirectFile` / `PleReader` lacked the `os_cache` parameter from #8456 and did not compile | **Merged** (commit after the PR merge); not compiled on my PC (no oneAPI), tested on the laptop by the reporter |
+
+The laptop numbers (reporter's, unverified by me): with those fixes, Qwen4 UD-IQ4_XS on SYCL passes 6/6 of its tests,
+decodes at 20 tok/s plain and 28-31 tok/s with the native MTP layer, but prefills 4.5K tokens at about 170 tok/s
+against about 327 on llama.cpp Vulkan, and short prompts take 4-6 s to first token against 1-2 s. The report traces the
+prefill gap to IQ4_XS (type 23) missing from the Xe2 int8 ESIMD expert path (`ok_i8_fmt` in `prefill.cpp`), grouped XMX
+(`STRATA_PF_XMX=2`) being off by default, and staging copies of host-mirror experts on a unified-memory iGPU. The
+cheap next steps there are `STRATA_PF_XMX=2` and UD-IQ3_XXS (whose formats the int8 ESIMD path already covers); the
+rest (zero-copy mirror, IQ4_XS in ESIMD, a grouped small-batch kernel) is larger work I have not started.
 
 ## Final quality check (shipped configs, 16-task eval, greedy)
 
