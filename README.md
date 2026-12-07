@@ -4,7 +4,7 @@
 > **EXPERIMENTAL / BLEEDING-EDGE / NOT FULLY TESTED BUILD.**
 >
 > **Dangerous Strata** is an unofficial, aggressively patched, bleeding-edge personal fork of [**Niko1221/Strata**](https://github.com/Niko1221/Strata).
-> Its sole goal is squeezing maximum decode/prefill throughput, prefix-cache reuse, tool-calling reliability, and desktop/gaming responsiveness out of **Qwen4-35B-A3B** (with **2-pass Loop + DFlash2**) and **Qwen3.8-Flash-Next** (`IQ1_M`) — combining **32 merged open upstream PRs** with cross-engine ideas inspired by **Basalt** and **NInfer**, plus an experimental **Windows Intel Arc / Lunar Lake SYCL** port.
+> Its sole goal is squeezing maximum decode/prefill throughput, prefix-cache reuse, tool-calling reliability, and desktop/gaming responsiveness out of **Qwen4-35B-A3B** (with **2-pass Loop + DFlash2**) and **Qwen3.8-Flash-Next** (`IQ1_M`) — combining **32 merged open upstream PRs**, **20 `sm_86` commits ported from [alesha-pro/Strata](https://github.com/alesha-pro/Strata)** (SuffixDrafter v5, 64-row verify windows, batched GDN), and **3 Loop/engine fixes**, with cross-engine ideas inspired by **Basalt** and **NInfer**, plus an experimental **Windows Intel Arc / Lunar Lake SYCL** port.
 >
 > - **Not officially supported or endorsed by Strata.** Please do **not** open bug reports on `Niko1221/Strata` for issues occurring on this fork.
 > - **Testing scope:** Compiled and verified on **Windows 11 x64 + NVIDIA RTX 3090 (`sm_86`, 24 GB VRAM) + AMD Ryzen 7 5800X3D (AVX2, 32 GB RAM) + CUDA 13.5.37 / cuBLAS 13.10.0.20 / MSVC 14.44**. Other NVIDIA architectures (Turing `sm_75` via `#8467`, Ada/Blackwell), AVX-512 CPUs (Zen 5 / Ice Lake+ via `#8428`/`#8515`/`#8526`), Windows Intel Arc / Lunar Lake SYCL (`#4712`/`#7862`), Linux, macOS Metal, and AMD HIP have **not been fully tested on hardware by me**.
@@ -25,6 +25,8 @@ Stock Strata is already fast, but on VRAM-constrained and single-GPU RTX 3090 (`
   - **Qwen4 Full-VRAM (`:8085`, 256K, 24 GB VRAM, Loop ON + DFlash2 + Knapsack + HC/KV):** `98.7 -> 181.7 tok/s` (**+84.1%** decode), `1,638 -> 2,621 tok/s` (**+60.1%** prefill), 100% (`10,240/10,240`) experts in VRAM.
   - **Qwen4 Full-VRAM Turbo (`:8085`, 256K, 24 GB VRAM, Loop OFF + DFlash2 + Knapsack + HC/KV):** **`297.6 tok/s`** decode (**+201.5%** vs Stock Full), **`3,563 tok/s`** prefill (`1.076 s` TTFT).
   - **Flash-Next `IQ1_M` (`:8080`, 256K, 24 GB VRAM, DFlash2 + HC/KV, NO Gov):** `70.0 -> 77.8 tok/s` (**+11.1%** decode), `15/16` vs Stock `14/16` tool/intel eval.
+
+- **Wave A+B (alesha-pro ports + 64-row windows + tuning flags), measured A/B against the previous binary on the same harness:** code-edit decode **+30%** (`~550 -> ~714 tok/s`, Turbo), plain decode **+3-5%**, cold prefill **+1-7%**, about **600 MiB less VRAM**, still **`16/16`** on Full, Turbo and Gaming. Every test, including the ideas I rejected, is in **[docs/DANGEROUS_STRATA_FINDINGS.md](docs/DANGEROUS_STRATA_FINDINGS.md)**.
 
 *(Note: **Both** Loop ON and Loop OFF Qwen4 profiles use **DFlash2 + Knapsack + HC/KV + CUDA 13.5** — you do **not** lose DFlash2 by keeping Loop ON. Loop + MTP is also unlocked via `allow_loop_mtp` / `STRATA_LOOP_MTP=1`, though Loop + DFlash2 beat Loop + MTP by `+33.5%` while using `208 MiB` less VRAM.)*
 
@@ -79,6 +81,25 @@ All core engine architecture and almost every optimization below comes from [**@
 | [Niko1221/Strata#4712](https://github.com/Niko1221/Strata/pull/4712) | [@yangweijie](https://github.com/yangweijie) | Ported Windows Intel Arc & integrated Arc iGPU (`Lunar Lake 140V` / `Panther Lake B390`) shared-memory DXGI budget (`gpu_shared_memory_budget_intel` + `available_physical_memory`), `spin_waits_must_complete` anti-crash guard, Win32 oneMKL linking, and MSVC `<minwindef.h>`/`<rpcndr.h>` macro guards (`OUT`/`small`). *(Note: `#3729` by [@sashebalchev](https://github.com/sashebalchev) for `ext_oneapi_is_integrated_gpu` is already present in `engine/sycl/include/dpct/device.hpp`.)* |
 | [Niko1221/Strata#7862](https://github.com/Niko1221/Strata/pull/7862) | [@iamkrazee](https://github.com/iamkrazee) | Parameterize SYCL QSA merge head count for Qwen4 (`q4_lite`) & support `format=native` MTP experts (merged cleanly) |
 
+### Ported From [alesha-pro/Strata](https://github.com/alesha-pro/Strata) (Wave A, 20 Commits)
+Cherry-picked from [@alesha-pro](https://github.com/alesha-pro)'s `sm_86` fork. Authors kept in `git log`; [@RustingStudio](https://github.com/RustingStudio) pointed me to it and verified the idea.
+| Commit(s) | Author | What It Brings |
+| :--- | :--- | :--- |
+| `7773dd6fa`, `27421c390` | [@alesha-pro](https://github.com/alesha-pro) | SuffixDrafter v5 (6-gram + cursor + shadow) and lazy JSON/diff shadow drafter (ports `#8308`) — the code-edit speedup |
+| `91d031dbd`, `5b249d62a`, `8b12f5566` | [@alesha-pro](https://github.com/alesha-pro) | Batched GDN QFUSE (`#8311`), BV=8 1-warp GDN verify (`#8312`), self-commit QFUSE, `STRATA_GDN_SPLIT`, `STRATA_BATCH_WIN_MAX` |
+| `e761b8968`, `1045d14b5` | [@alesha-pro](https://github.com/alesha-pro) | `w2_3090` / `q4_lite` GR down/mid/up kernels; DFlash2 skip of empty attention chunks (0-ULP) |
+| `b1e6d3451`, `b0b87fe5e` | [@RubenTorney](https://github.com/RubenTorney) | `sm_86` 80+ SM interleaved MMVQ tables + multi-row Q8_0; `prompt_attn_i8v3` for `G <= 8` |
+| `43463aa8c` | [@zacharyblasczyk](https://github.com/zacharyblasczyk) | Zero-borrow owned-chunk prefill fast path when 100% of experts are resident |
+| `cfaaaa253`, `6d4fb7303`, `abb8cf3c5`, `31bf7e18f`, `3b8f5b9bb`, `caa46e030`, `6f87d4e56`, `4ccf53c44`, `ecb15e506`, `f8638fa80` | [@alesha-pro](https://github.com/alesha-pro) (`#8344` by [@nentor](https://github.com/nentor)) | `STRATA_MOE_SH9` kernels, GSQ-RCO `IQ2_*` down kernels, QSA prompt-attention and split rules, DFlash2 pack preservation, PLE residual guard, Jinja2 `< 3.1` filter fallback |
+
+### Wave D Fixes
+| Commit | Author | What It Brings |
+| :--- | :--- | :--- |
+| `854153db8` | Alex Iordanescu (alesha-pro PR16) | Loop adapter: upload GDN LoRAs in the GGUF's value-head order (per-projection LoRA format; the shipped dual-coda Loop file is unaffected — bit-identical logits) |
+| `990804a14` | me (from alesha-pro PR1) | Prefill: use `D` (qkv width) as the `kGdnQkv` LoRA stride |
+| `a91eeb15c` | [@Cid-oe](https://github.com/Cid-oe) ([Niko1221/Strata#8536](https://github.com/Niko1221/Strata/pull/8536)) | Fix `-h/--help` SIGSEGV via `fputs` in `usage()` |
+| `9c8ac3395` | me | MSVC `/STACK:16777216` so 64-row verify windows don't overflow the 1 MiB main stack (`0xC00000FD`) |
+
 ---
 
 ## Local Fork Patches & Cross-Engine Inspirations
@@ -117,16 +138,20 @@ All core engine architecture and almost every optimization below comes from [**@
 | `STRATA_RESIDENT_HEADROOM_GIB` | Upstream | `4` (GiB) | Extra RAM headroom for `--resident-experts`; set to `5` on 32 GB Windows PCs to prevent `pinned-memory-exhausted` |
 | `STRATA_LOOP_MTP=1` | Fork (`#8481`) | Off | Allow Qwen4 MTP alongside `--loop-adapter` (superseded by faster Loop + DFlash2) |
 | `STRATA_ANSWER_TEMP=<float>` | Fork (Basalt `#1664`) | Off | Switch decode temperature right after `</think>` |
+| `STRATA_DF2_SPEC7=1` | Upstream (`dbe93dbba`) | Off on 64-row builds | 7-draft DFlash2 window; required on 64-row builds (`-5%` decode, `-20%` code-edit without the three tuning flags) |
+| `STRATA_MOE_SH9=0` | alesha-pro | On | SH9 MoE kernels; tuned for GSQ `IQ2_*`, cost `~3%` decode on `UD-IQ3_XXS`, so I turn them off |
+| `STRATA_GDN_SPLIT=16` | alesha-pro (`#8311`) | Auto | Batched GDN QFUSE group split |
+| `--lookup-max-t 64` | Upstream | `16` | Let SuffixDrafter fill the 64-row verify window (needs a `-DSTRATA_WINDOW_MAX_T=64` build) |
 | `--qsa-photon` | PR `#8511` | Off | PHOTON-Hopfield Zero-Drop QSA residual for >64K long context (shrinks chunk size under tight VRAM) |
 
 ### Exact Flags Active on My RTX 3090 Setup
 - **Qwen4 Gaming (`:8084`, 64K, 15 GB reserve, Loop ON + DFlash2 + Knapsack):**
-  - **ON:** `STRATA_DF2_HEAD=native`, `STRATA_TOOL_ORDER=1`, `STRATA_HC_BF16TC=1`, `STRATA_KV_SHORT_FAST=1`, `STRATA_CPU_GOVERNOR=1`, Knapsack profile (`expert-profile-q4-knapsack-loop.bin`), `--draft-tap block-input --spec 4 --draft-conf 0.5`.
+  - **ON:** `STRATA_DF2_HEAD=native`, `STRATA_TOOL_ORDER=1`, `STRATA_HC_BF16TC=1`, `STRATA_KV_SHORT_FAST=1`, `STRATA_CPU_GOVERNOR=1`, Knapsack profile (`expert-profile-q4-knapsack-loop.bin`), `--draft-tap block-input --spec 4 --draft-conf 0.5`, plus Wave A tuning: `STRATA_DF2_SPEC7=1`, `STRATA_MOE_SH9=0`, `STRATA_GDN_SPLIT=16`, `--lookup-max-t 64`.
 - **Qwen4 Full-VRAM (`:8085`, 256K, Loop ON + DFlash2 + Knapsack):**
-  - **ON:** `STRATA_DF2_HEAD=native`, `STRATA_TOOL_ORDER=1`, `STRATA_HC_BF16TC=1`, `STRATA_KV_SHORT_FAST=1`, Knapsack profile, `--draft-tap block-input --spec 4 --draft-conf 0.35`.
+  - **ON:** `STRATA_DF2_HEAD=native`, `STRATA_TOOL_ORDER=1`, `STRATA_HC_BF16TC=1`, `STRATA_KV_SHORT_FAST=1`, Knapsack profile, `--draft-tap block-input --spec 4 --draft-conf 0.35`, plus Wave A tuning: `STRATA_DF2_SPEC7=1`, `STRATA_MOE_SH9=0`, `STRATA_GDN_SPLIT=16`, `--lookup-max-t 64`.
   - **OFF:** `STRATA_CPU_GOVERNOR` (100% of all `10,240/10,240` experts sit in 24 GB VRAM, so the CPU expert pool does zero decode work).
 - **Qwen4 Full-VRAM Turbo (`:8085`, 256K, Loop OFF + DFlash2 + Knapsack):**
-  - **ON:** Exact same flags (`STRATA_DF2_HEAD=native`, `STRATA_TOOL_ORDER=1`, `STRATA_HC_BF16TC=1`, `STRATA_KV_SHORT_FAST=1`) and **Knapsack profile** as Full-VRAM, with Loop 2-pass disabled for ~298 tok/s boilerplate/refactor bursts.
+  - **ON:** Exact same flags (`STRATA_DF2_HEAD=native`, `STRATA_TOOL_ORDER=1`, `STRATA_HC_BF16TC=1`, `STRATA_KV_SHORT_FAST=1`) and **Knapsack profile** as Full-VRAM, plus the same Wave A tuning, with Loop 2-pass disabled for ~285 tok/s plain decode and ~715 tok/s code-edit bursts.
 - **Flash-Next `IQ1_M` (`:8080`, 256K, DFlash2):**
   - **ON:** `STRATA_L3_PF=1`, `STRATA_TOOL_ORDER=1`, `STRATA_HC_BF16TC=1`, `STRATA_KV_SHORT_FAST=1`, `STRATA_RESIDENT_HEADROOM_GIB=5`, upstream calibrated `expert-profile-coder.bin`.
   - **OFF (important!):** `STRATA_CPU_GOVERNOR` — Flash-Next runs `48%` of experts on CPU across 48 layers; enabling the `50 us` spin-cap governor cost `-15.1%` decode (`76.2 -> 64.7 tok/s`), so keep it **OFF** on Flash-Next.
@@ -147,15 +172,28 @@ All core engine architecture and almost every optimization below comes from [**@
 | **Flash-Next `IQ1_M` (`:8080`, 256K)** | Stock `0.1.70` · DFlash2 | `36.1 s` | `1,956.2 tok/s` | `1.969 s` | `70.0 tok/s` | `22,434 MiB` |
 | **Flash-Next `IQ1_M` (`:8080`, 256K)** | **Dangerous Strata** · CUDA 13.5 · DFlash2 · HC/KV · Headroom 5 GiB · Gov OFF | `36.1 s` | **`1,975.7 tok/s`** (+1.0%) | **`1.950 s`** | **`77.8 tok/s`** (+11.1%) | `22,580 MiB` |
 
+### Wave A+B A/B (`3.8K` code prompt + code-edit probe, same harness, Turbo, Loop OFF)
+The table above was measured with an older harness; this one compares binaries directly. Full detail in [docs/DANGEROUS_STRATA_FINDINGS.md](docs/DANGEROUS_STRATA_FINDINGS.md).
+
+| Build | Flags | Decode | Code-Edit Decode | Cold Prefill | VRAM |
+| :--- | :--- | :---: | :---: | :---: | :---: |
+| Before Wave A (16-row) | — | `271.0–275.0 tok/s` | `545.5–553.1 tok/s` | `3,576–3,797 tok/s` | `21.2–22.1 GB` |
+| Wave A+B, 64-row | none | `252.7 tok/s` | `582.8 tok/s` | `3,830 tok/s` | `21.2 GB` |
+| **Wave A+B, 64-row (shipped)** | `SPEC7=1` · `SH9=0` · `GDN_SPLIT=16` · `--lookup-max-t 64` | **`282.0–285.4 tok/s`** | **`707.7–721.5 tok/s`** | **`3,822–3,887 tok/s`** | `21.4 GB` |
+
+Gaming (`:8084`, 15 GB reserve) on the shipped build: `118.3–119.3 tok/s` decode, `304–313 tok/s` code-edit, `2,585 tok/s` cold prefill.
+
 ### 16-Task Auto-Graded Tool-Calling & Intelligence Eval (Greedy `temp=0.0`)
 8 tool-calling tasks (single, 3x parallel, key-order prefix cache, nested JSON arrays, XML in strings, no-tool trap, tight budget, 2-turn synthesis) + 8 intelligence/coding tasks (Knights & Knaves logic, modular math, executed Python bugfix, executed `merge_intervals`, SQL `DENSE_RANK`, strict JSON, 4.5K dual-needle haystack, strict format constraint). `0` JSON parse errors and `0` leaked XML across all rows:
 
 | Model & Build | Peak VRAM | Tool (`8`) | Intel (`8`) | Total (`16`) | Avg Decode | 4.5K Needle `pp` | Turn-2 Tool TTFT |
 | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
 | **Qwen4 Gaming** · Stock `0.1.74` | `9.5 GB` | `7/8` | `7/8` | `14/16` | `72.6 tok/s` | `1,346.1 tok/s` | `0.664 s` |
-| **Qwen4 Gaming** · **Dangerous Strata** (CUDA 13.5 · 32 PRs · HC/KV) | **`9.7 GB`** | **`8/8`** | **`8/8`** | **`16/16`** | **`90.4–93.7 tok/s`** | **`2,105.8 tok/s`** | **`0.284–0.323 s`** |
+| **Qwen4 Gaming** · **Dangerous Strata** (CUDA 13.5 · Wave A+B · Wave D) | **`9.4 GB`** | **`8/8`** | **`8/8`** | **`16/16`** | **`90.7 tok/s`** | **`2,117.9 tok/s`** | **`0.273 s`** |
+| **Qwen4 Full-VRAM** · **Dangerous Strata** (Loop ON) | `23.9 GB` | **`8/8`** | **`8/8`** | **`16/16`** | `166.4 tok/s` | `2,526.1 tok/s` | `0.210 s` |
+| **Qwen4 Full-VRAM Turbo** · **Dangerous Strata** (Loop OFF) | `21.4 GB` | **`8/8`** | **`8/8`** | **`16/16`** | `242.2 tok/s` | `3,565.1 tok/s` | `0.161 s` |
 | **Flash-Next `IQ1_M`** · Stock `0.1.70` | `22.4 GB` | `7/8` | `7/8` | `14/16` | `89.2 tok/s` | `1,958.5 tok/s` | `0.375 s` |
-| **Flash-Next `IQ1_M`** · **Dangerous Strata** *(eval run on CUDA 13.0)* | `22.4 GB` | **`8/8`** | `7/8` | `15/16` | `91.3 tok/s` | `1,960.0 tok/s` | `0.345 s` |
+| **Flash-Next `IQ1_M`** · **Dangerous Strata** (CUDA 13.5) | `22.8 GB` | **`8/8`** | `7/8` | `15/16` | `90.3 tok/s` | `1,985.0 tok/s` | `0.361 s` |
 
 ---
 
@@ -166,10 +204,11 @@ See upstream [docs/SOURCE_INSTALL.md](docs/SOURCE_INSTALL.md) for general prereq
 
 ```bash
 # Qwen4-35B-A3B engine (q4_lite geometry; change 86 -> 75 for Turing RTX 20-series, 89 for RTX 40, 120 for RTX 50)
+# -DSTRATA_WINDOW_MAX_T=64: 64-row verify windows (+360 MiB VRAM). Drop it on 6-8 GB cards to keep the 16-row default.
 cmake -G Ninja -S engine -B build-q4-sm86 \
   -DCMAKE_BUILD_TYPE=Release -DSTRATA_ENABLE_CUDA=ON -DSTRATA_BUILD_TESTS=OFF \
   -DSTRATA_NATIVE_EXPERTS=ON -DSTRATA_PORTABLE=ON -DCMAKE_CUDA_ARCHITECTURES=86 \
-  -DSTRATA_GEOMETRY=q4_lite
+  -DSTRATA_GEOMETRY=q4_lite -DSTRATA_WINDOW_MAX_T=64
 cmake --build build-q4-sm86 --target strata -j 6
 
 # Main / Flash-Next engine (default flash_next geometry)

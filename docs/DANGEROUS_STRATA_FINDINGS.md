@@ -1,0 +1,157 @@
+# Dangerous Strata — Test Findings
+
+Everything I measured while building the `bleeding-edge` branch: what helped, what did not, what regressed, and a few
+things that surprised me. Written so that upstream Strata (or anyone porting these patches) can reuse the numbers
+without repeating the work.
+
+**Hardware for every number below:** Windows 11, RTX 3090 24 GB (`sm_86`, 82 SMs), Ryzen 7 5800X3D (AVX2), 32 GB RAM,
+CUDA 13.5.37, MSVC 14.44. Model: Qwen4-35B-A3B `UD-IQ3_XXS` unless stated otherwise.
+
+## How I measured
+
+- **Speed A/B** (`scripts/Run-BaselineAB.py` in my workspace): every arm starts its own server, runs a 3.8K-token code
+  prompt three times (decode `tg`, cold prefill `pp`), a code-edit probe twice (`edit`, the SuffixDrafter case: the
+  answer mostly repeats the prompt), and the I2 modular-math task at 512 and 1024 output tokens. Then it stops the
+  server and the next arm starts on an idle GPU.
+- **Quality, teacher-forced** (`terminal/tools/quant_quality.py`): 4,995 positions over five segments (code, docs,
+  English, multilingual, agent transcripts). Reports perplexity, top-1 agreement and KL against a reference run.
+  There is no BF16 reference on my machine; the reference is the `UD-IQ3_XXS` Turbo config (Loop off).
+- **Quality, end to end**: my 16-task greedy eval (8 tool-calling, 8 reasoning/coding tasks, auto-graded).
+- **Noise:** decode is stable to about ±1–2% run to run. Code-edit to about ±2%. Cold prefill to about ±1%.
+  The *cached-prompt* prefill number (second and third run of the same prompt) swings between 60k and 120k tok/s
+  for the same binary, so I do not use it for decisions — I made that mistake once (see PR14 below).
+
+## Summary table (Turbo profile: Loop off, DFlash2, 256K, all experts in VRAM)
+
+| Arm | Build | Flags | Decode | Code-edit | Cold prefill | VRAM |
+| :--- | :--- | :--- | ---: | ---: | ---: | ---: |
+| `base` | pre-Wave-A (`pre-wave-ab`) | none | 271.0 | 545.5 | 3,576 | 22,052 MiB |
+| `base_again` | same, rerun at the end | none | 275.0 | 553.1 | 3,797 | 21,198 MiB |
+| `w16_noflags` | Wave A+B, 16-row windows | none | 270.0 | 568.1 | 3,640 | 22,046 MiB |
+| `w16_sh9off_gdn16` | Wave A+B, 16-row | `SH9=0`, `GDN_SPLIT=16` | 279.2 | 571.1 | 3,801 | 21,200 MiB |
+| `w64_noflags` | Wave A+B, 64-row windows | none | **252.7** | 582.8 | 3,830 | 21,172 MiB |
+| **`w64_current`** | **Wave A+B, 64-row (shipped)** | **`SPEC7=1`, `SH9=0`, `GDN_SPLIT=16`, `--lookup-max-t 64`** | **282.0–285.4** | **707.7–721.5** | **3,822–3,887** | 21,448 MiB |
+| `w64_sh9on` | 64-row | as shipped but `SH9=1` | 273.2 | 710.5 | 3,830 | 21,440 MiB |
+
+Shipped config versus the old binary: decode **+3–5%**, code-edit **+30%** (≈550 → ≈714 tok/s), cold prefill
+**+1–7%**, VRAM about −600 MiB.
+
+## Findings
+
+### 1. The 64-row verify window only pays off together with the tuning flags
+
+- 64-row windows **without** the flags lose 6% decode against 16-row (252.7 vs 270.0).
+- 64-row windows **with** `STRATA_DF2_SPEC7=1`, `STRATA_MOE_SH9=0`, `STRATA_GDN_SPLIT=16` and `--lookup-max-t 64`
+  are the fastest arm on both decode and code-edit.
+- `SPEC7=1` is required on 64-row builds: upstream `dbe93dbba` turns the 7-draft DFlash2 path off by default there.
+- The 64-row build needs `-DSTRATA_WINDOW_MAX_T=64` *and* a bigger MSVC main stack: without `/STACK:16777216` the
+  server dies at startup with `0xC00000FD` (stack overflow). Fix: `9c8ac3395`.
+
+### 2. `STRATA_MOE_SH9` hurts on `UD-IQ3_XXS`
+
+`SH9=1` costs about 3% decode on Turbo (273.2 vs 282.0) and 3–4% with the RadixArk drafter variants. The SH9 kernels
+were written for the GSQ-RCO `IQ2_*` experts; on Unsloth's i-quants the default path is better. I ship `SH9=0`.
+
+### 3. The tuning flags matter for the drafter too
+
+Removing all three flags from the DFlash2 Turbo run costs 5% decode (260.1 vs 272.9) and **20% code-edit**
+(569.8 vs 707.6). Turning only `SPEC7` off costs about 3% decode with code-edit unchanged.
+
+### 4. "300 → 700 tok/s" was an overstatement; the real Wave A gain is +30% on code edits
+
+An earlier summary of this work claimed code-edit speed went from about 300 to about 700 tok/s. The old binary
+measured on the same probe gives 545–553 tok/s, so the real gain from Wave A (SuffixDrafter v5 + 64-row windows +
+flags) is about +30%. The ~300 number was plain decode on a different prompt.
+
+### 5. The "I2 regression" was a token budget, not a numerics bug
+
+After Wave A the 16-task eval dropped to 15/16 because the I2 modular-math task failed. Every binary — including the
+pre-Wave-A one — fails I2 at 512 output tokens and passes at 1024: the model's reasoning is correct (`4^4 ≡ 9 mod 13`)
+but it runs out of budget before printing `ANSWER:`. The answer sits right at the 512-token edge, so some runs
+(mostly Gaming) just fit and others just miss. Not a correctness regression.
+
+### 6. GSQ-RCO `IQ1_M` experts: faster on Turbo, worse quality, much slower on Gaming — rejected
+
+| | `UD-IQ3_XXS` | GSQ-RCO | GSQ-RCO + Q8_0 n-gram table |
+| :--- | ---: | ---: | ---: |
+| Perplexity (all) | 5.820 | 6.205 (+6.6%) | 6.154 (+5.7%) |
+| Perplexity (agent transcripts) | 26.11 | 30.45 | 30.26 |
+| Top-1 agreement vs UD | — | 85.4% | 85.9% |
+| Turbo decode | 282–285 | 321–329 (+14–16%) | — |
+| Turbo code-edit | 708–721 | 734–773 | — |
+| Gaming decode | 118.3 | 88.7 (−25%) | — |
+| Gaming code-edit | 308.4 | 134.2 (−56%) | — |
+
+GSQ-RCO is smaller, so on a full-VRAM card it speeds Turbo up. On Gaming (15 GB reserve, 81% expert hit rate) the
+`IQ1_M` CPU path is far slower than the `IQ3_XXS` AVX2 path and the speedup reverses. The 6% perplexity hit — worse on
+agent transcripts, which is what I use the model for — is not worth +15% on one profile. alesha's `spec8` flag set
+(tuned for GSQ) gives nothing on `UD-IQ3_XXS` either (273.4 vs 284.2 decode, same code-edit).
+
+### 7. The "sel4" DFlash2 pack is the same drafter, and the DFlash2 port costs 4%
+
+alesha's `dflash2-q4_0-sel4.pack` (244 MB vs 267 MB for mine) produced **exactly** the same draft-acceptance counts
+as my `q4_0.pack` on every prompt. It is the same RadixArk drafter with its token-selector table stored at 4 bits,
+not a better-trained drafter. Speed: 272.9 vs 273.8 decode, 707.6 vs 713.0 code-edit — a wash.
+
+The DFlash2 port commit that comes with it (alesha `e02fabb3d`: 8-KV-head geometry, q4_0 selector, 0-ULP chunk skip)
+cost about 4% decode on my setup (273.8 vs 285.4) with identical acceptance. I did not adopt either.
+
+### 8. Loop 2-pass measurably improves quality
+
+Teacher-forced, same weights, Loop on (Gaming/Full config) versus Loop off (Turbo config):
+
+| Segment | Loop off | Loop on | Change |
+| :--- | ---: | ---: | ---: |
+| code | 1.909 | 1.902 | −0.4% |
+| docs | 8.633 | 8.638 | +0.1% |
+| English | 5.367 | 5.332 | −0.7% |
+| multilingual | 2.892 | 2.875 | −0.6% |
+| agent transcripts | 26.108 | 24.777 | **−5.1%** |
+| all | 5.820 | 5.742 | −1.3% |
+
+Top-1 agreement between the two is 95.9%, so the Loop changes about one token in 25 — mostly on agent transcripts.
+
+### 9. The Loop adapter fixes (alesha PR16 / PR1) are correct but change nothing for the shipped adapter
+
+- `854153db8` (Alex Iordanescu): upload GDN LoRAs in the GGUF's value-head order (tiled vs grouped `v` heads).
+- `990804a14`: use `D` (qkv width) instead of `C` as the `kGdnQkv` LoRA stride in prefill.
+
+Both bugs are real but live in the **per-projection** LoRA loader (`upload_folded_lora`, the `*.lora_a/b` format).
+The shipped `Qwen4-35B-A3B-Loop.safetensors` is the `strata_dual_coda_loop_v1` format (residual `attn/mlp` LoRAs +
+mixers), which never reaches that code. Old and new binaries produce **bit-identical** logits (KL 0, top-1 100%,
+4,995 positions) on both the Gaming and Full configs, and identical speed. I merged them anyway: they fix the other
+adapter format and cost nothing.
+
+### 10. PR14 (keep the expert cache at its planned size) is neutral here
+
+Cold prefill with and without it: 3,832 vs 3,803 tok/s (Turbo), 2,589 vs 2,571 tok/s (Gaming); decode and code-edit
+identical. It guards a case where the prompt-loan reserve would starve the expert cache, which none of my configs
+hit. I first thought it cost 7–18% prefill, but that was the cached-prompt number (see "Noise"). Left out to keep the
+stack small; harmless to add.
+
+## Final quality check (shipped configs, 16-task eval, greedy)
+
+| Profile | Tool | Reasoning | Total | Avg decode | 4.5K needle prefill | Turn-2 tool TTFT |
+| :--- | :---: | :---: | :---: | ---: | ---: | ---: |
+| Qwen4 Full (`:8085`, Loop on) | 8/8 | 8/8 | **16/16** | 166.4 | 2,526 | 0.210 s |
+| Qwen4 Turbo (`:8085`, Loop off) | 8/8 | 8/8 | **16/16** | 242.2 | 3,565 | 0.161 s |
+| Qwen4 Gaming (`:8084`, Loop on) | 8/8 | 8/8 | **16/16** | 90.7 | 2,118 | 0.273 s |
+| Flash-Next `IQ1_M` (`:8080`) | 8/8 | 7/8 | 15/16 | 90.3 | 1,985 | 0.361 s |
+
+0 JSON errors and 0 leaked XML in every row. Flash-Next misses the strict format task, same as before this work.
+
+## Known issues
+
+- `tests/terminal/test_drafting*.py::test_the_engine_takes_the_vocabulary_file_alone` fails: it asserts the literal
+  `(o.mtp.empty() && o.mtp_draft_vocab.empty())` in `generate.cpp`, which my standalone `STRATA_DF2_HEAD=native`
+  patch changed on purpose. The behavior is intended; the test needs updating.
+- The 64-row window adds about 360 MiB of verify buffers. Fine on 24 GB; on 6–8 GB cards use a 16-row build.
+
+## Ideas for upstream
+
+1. Ship `STRATA_MOE_SH9` gated by expert type, not globally: it helps GSQ `IQ2_*`, hurts Unsloth i-quants.
+2. When `STRATA_WINDOW_MAX_T > 16` on MSVC, set `/STACK:16777216` in `strata_gpu_engine.cmake`.
+3. Re-enable 7-draft DFlash2 by default on 64-row builds, or document `STRATA_DF2_SPEC7=1`.
+4. Raise the I2-style eval budgets: 512 tokens is right at the edge for Qwen4's reasoning on that task.
+5. `quant_quality.py` compare would benefit from a "Loop on vs off" preset — the 5% agent-transcript perplexity win
+   is the clearest evidence for the Loop adapter I have seen.
