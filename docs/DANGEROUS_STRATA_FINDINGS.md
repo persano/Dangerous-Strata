@@ -165,8 +165,8 @@ I checked upstream, the specialized forks, Basalt / NInfer and four cross-engine
 | 14 | Basalt #1683 / #1677, NInfer Dec 5–6 commits | Basalt, NInfer | KV-grow eviction, no-VMM arenas, DGX Spark (GB10) FP8 / NVFP4 kernels | none on a 3090 | — | — | Skip |
 | 15 | Async next-layer expert prefetch | KTransformers, llama.cpp | Gaming and Flash-Next (CPU experts) | none measured: Strata already prefetches the next layer (`STRATA_L3_PF`); on Flash-Next, L3 prefetch on (shipped, top 4) / off / top 8 decode 102.6–105.9 tok/s and code-edit 164–167 tok/s when the order effect is removed | yes | high | **Measured, nothing to win**: keep as shipped |
 | 16 | Asymmetric KV | ik_llama.cpp, 4gbVram | long context | already there (`--kv k8v4` on Flash-Next, `int8` on Qwen4) | — | — | Skip |
-| 17 | Grammar / JSON FSM constrained decoding | llama.cpp, SGLang, vLLM | tool calls, JSON mode | low for me: 0 JSON errors in every eval row; `serve/structured.py` validates after generation | yes | high (masks must reach drafts and every verify row) | Spec only, not now |
-| 18 | Radix prefix cache | SGLang | multi-session serving | low for one user: `--prompt-cache N` with tail / spread already reuses prefixes; GDN layers only allow reuse at saved state checkpoints, not at any token | yes | high (KV + GDN state ownership) | Spec only, not now |
+| 17 | Grammar / JSON FSM constrained decoding | llama.cpp, SGLang, vLLM | tool calls, JSON mode | low for me: 0 JSON errors in every eval row; `serve/structured.py` validates after generation | yes | high (masks must reach drafts and every verify row) | **Measured in §12: ≤2.3% (strict) to 5.4% (loose) — not built** |
+| 18 | Radix prefix cache | SGLang | multi-session serving | low for one user: `--prompt-cache N` with tail / spread already reuses prefixes; GDN layers only allow reuse at saved state checkpoints, not at any token | yes | high (KV + GDN state ownership) | **Measured in §12: 2–4% — not built** |
 
 Ported this wave: nothing new in engine code, so there was no rebuild and no A/B. Items 1–2 were already in the fork.
 For item 15 I ran the existing prefetch switches on Flash-Next instead of profiling. The first pass made prefetch-off look
@@ -176,6 +176,52 @@ warm-up effect, so a deeper prefetch has nothing to win here. Item 7 is measured
 The CPU governor proposal is now upstream issue [#8557](https://github.com/Niko1221/Strata/issues/8557), with a synthetic
 60 fps CPU-loop proxy: on Qwen4 Gaming decode the foreground chunk takes +4.0 ms over idle with the governor off and +1.9 ms
 with it on (median), with no missed frames and no decode cost on that config.
+
+### 12. Engine and fork survey, grammar and radix bounds, causal drafter attention (2026-12-07)
+
+I surveyed repos that run Qwen4-35B-A3B on consumer GPUs, the major engines (llama.cpp, ik_llama.cpp, vLLM, SGLang,
+ExLlamaV3, KTransformers: about 200 PRs on Qwen4 / gated delta / DFlash), the Strata forks pushed in the last 30 days
+(860 listed, 23 ahead of upstream with engine changes) and the open Strata PRs. Other projects' tok/s numbers below are
+their own claims; I did not reproduce them. Not done: a pass over the major engines' issues (only their PRs) and a
+dedicated MTP search, since I run DFlash2.
+
+Decision rule for grammar decoding and the radix cache, set before measuring: measure an upper bound first, and build an
+opt-in prototype only if the bound is at least 5% end to end on agent turns. Otherwise record the numbers and stop.
+
+| # | Item | Source | Relevance to my setup | Expected gain | Bit-exact | Risk | Verdict |
+| :-: | :--- | :--- | :--- | :--- | :-: | :-: | :--- |
+| 1 | DFlash2 causal block attention (`STRATA_DF2_ATTN_MODE`) | upstream PR #7810 (also in Sisyphbaous' 4070-laptop patches) | the RadixArk Qwen4 drafter config says `is_causal: true`; my tree ran it non-causal only | +2–3% claimed on a 3090 | no (different drafts) | low | **Measured, rejected**: Turbo decode 263.9 / 263.6 causal vs 277.7 / 275.6 non-causal (nc, c, c, nc order; −4.7%), code-edit −0.5%; Gaming decode is bimodal noise (115–140 in both arms), Gaming code-edit 292 vs 308 (−5%). Kept on branch `wip/df2-causal`, not merged |
+| 2 | Grammar jump-forward for XML tool calls | llama.cpp, SGLang, vLLM | tool turns | see below | yes | high | **Measured, not built** (below 5%) |
+| 3 | Radix prefix cache | SGLang | agent turns, sub-agents | see below | yes | high | **Measured, not built** (below 5%) |
+| 4 | #8484 SYCL DFlash2 geometry | Archmonger fork = upstream PR | the 258V: `engine/sycl/src/core/dflash2.cpp` refuses any geometry but Flash-Next's, so the Qwen4 drafter cannot load | enables DFlash2 on the 258V | yes | low | Deferred merge, with #8570 / #8603 / #8605 |
+| 5 | #8211 consolidated Qwen4 CUDA stack | upstream | the maintainer takes it instead of #8341 | sync | — | medium | On the next sync, repack the DFlash2 pack (#8211 keeps 2 K/V heads, my pack repeats them to 4) |
+| 6 | GDN decode fusions | llama.cpp #33868, ExLlamaV3 #679 / #680 | decode | none | — | — | Redundant: Strata has fused conv / step / split / megakernel GDN paths |
+| 7 | Hot PLE rows in RAM | llama.cpp #33976 | Gemma-style PLE models | none | — | — | Redundant: `--ple-row-cache` |
+| 8 | DFlash drafter layer-input source | llama.cpp #33879, SGLang #55681, vLLM #72364, Splash #951 | DFlash2 | none | — | — | Redundant: `--draft-tap block-input` |
+| 9 | fp32 GDN state replay | vLLM #71166 | GDN | none | — | — | Redundant: Strata's GDN state is fp32 |
+| 10 | int8 tensor-core grouped MoE prefill | seppia (BSL 1.1, ideas only) | cold prefill (mine 3,785 tok/s on Turbo) | their 3090 claim: 7,706 vs 2,846 on UD-IQ4_XS | no | high | Idea; needs approval (large) |
+| 11 | Idle VRAM release (`--idle-sleep`) | extensa | Gaming profile | VRAM back to games when idle | — | medium | Idea; code change |
+| 12 | Repetition / loop breaker in the main Qwen4 engine | Speedy, ignis, Strata inkling2 #6620 | long thinking | quality | — | medium | Idea; code change |
+| 13 | #8617 / #8562 prompt-cache hit-rate fixes | upstream PRs | alternating chats / spent thinking budget | small (see radix below) | yes | low | Skip for now |
+| 14 | Forks lask3802, GowayLee, Noir-Lime, multi-GPU and V100 / P40 / P100 forks | forks | — | none for one 3090 / 2060 / 258V | — | — | Skip (upstream already or other hardware) |
+
+**Radix bound.** I sent agent-style turns (8–11K-token prompts with four tools) to Turbo and compared the engine's
+reused tokens with the ideal. Linear agent turns reuse everything up to the previous prompt and lose only the previous
+answer (50–70 tokens per turn, 141 in the worst case). A sub-agent between two main-agent turns does not evict the main
+prefix (10,104 of 10,108 reused); a branch from an earlier turn and a thinking turn reuse correctly; two tiny alternating
+chats re-read about 125 tokens. The miss costs 15–40 ms on turns of 0.45–1.1 s, about 2–4%. Reuse stops at the last GDN
+state checkpoint (the end of the previous prompt), so a radix tree would not change it; a checkpoint after generation
+would, but the gain is under the bar.
+
+**Grammar bound.** With `STRATA_SPEC_TRACE` I logged all 470 draft rounds of the same probe and counted the rounds whose
+first rejected token sits in a span the Qwen4 XML tool-call grammar forces (`
+<function=` after `<tool_call>`, `
+` after
+`</parameter>`, `
+</tool_call>` after `</function>`): 16 rounds, 199 ms of about 8.5 s of tool turns, 2.3%. Counting
+optional tags too gives 34 rounds and 5.4%, a ceiling that jump-forward would not reach, since the forced tokens still
+pass through the target. The drafter accepts about 37% of drafts on tool-call turns against about 66% on plain chat, but
+the misses are on arguments (paths, commands) that no grammar fixes. JSON errors stay at 0 in every eval.
 
 ## Final quality check (shipped configs, 16-task eval, greedy)
 
