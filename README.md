@@ -96,7 +96,7 @@ Cherry-picked from [@alesha-pro](https://github.com/alesha-pro)'s `sm_86` fork. 
 | Commit | Author | What It Brings |
 | :--- | :--- | :--- |
 | `854153db8` | Alex Iordanescu (alesha-pro PR16) | Loop adapter: upload GDN LoRAs in the GGUF's value-head order (per-projection LoRA format; the shipped dual-coda Loop file is unaffected — bit-identical logits) |
-| `990804a14` | me (from alesha-pro PR1) | Prefill: use `D` (qkv width) as the `kGdnQkv` LoRA stride |
+| `990804a14` | me (from alesha-pro PR1) | Prefill: pass the qkv width (`g.ssm_conv_channels`) as the `kGdnQkv` LoRA stride (refined in `1f081548f`) |
 | `a91eeb15c` | [@Cid-oe](https://github.com/Cid-oe) ([Niko1221/Strata#8536](https://github.com/Niko1221/Strata/pull/8536)) | Fix `-h/--help` SIGSEGV via `fputs` in `usage()` |
 | `9c8ac3395` | me | MSVC `/STACK:16777216` so 64-row verify windows don't overflow the 1 MiB main stack (`0xC00000FD`) |
 

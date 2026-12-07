@@ -115,7 +115,7 @@ Top-1 agreement between the two is 95.9%, so the Loop changes about one token in
 ### 9. The Loop adapter fixes (alesha PR16 / PR1) are correct but change nothing for the shipped adapter
 
 - `854153db8` (Alex Iordanescu): upload GDN LoRAs in the GGUF's value-head order (tiled vs grouped `v` heads).
-- `990804a14`: use `D` (qkv width) instead of `C` as the `kGdnQkv` LoRA stride in prefill.
+- `990804a14` + `1f081548f`: pass the qkv width as the `kGdnQkv` LoRA stride in prefill (a local `C`, the chunk size, shadowed the qkv width; the first fix used `D`, which matches it on every shipped geometry except q4_big).
 
 Both bugs are real but live in the **per-projection** LoRA loader (`upload_folded_lora`, the `*.lora_a/b` format).
 The shipped `Qwen4-35B-A3B-Loop.safetensors` is the `strata_dual_coda_loop_v1` format (residual `attn/mlp` LoRAs +
