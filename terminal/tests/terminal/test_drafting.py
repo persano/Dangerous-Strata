@@ -452,9 +452,9 @@ class EngineArguments(unittest.TestCase):
         self.assertIsNone(drafting.data_dir_of([]))
 
     def test_the_engine_takes_the_vocabulary_file_alone(self):
-        """src/program/generate.cpp: --draft dflash2 needs --mtp-draft-vocab FILE or --mtp DIR, and loads no MTP layer either way."""
+        """src/program/generate.cpp: --draft dflash2 needs --mtp-draft-vocab FILE, --mtp DIR or (fork) STRATA_DF2_HEAD=native, and loads no MTP layer."""
         src = (ROOT.parent / "engine" / "src" / "program" / "generate.cpp").read_text(encoding="utf-8")
-        self.assertIn("(o.mtp.empty() && o.mtp_draft_vocab.empty())", src)
+        self.assertIn("(!strata::core::Dflash2Drafter::head_native() && o.mtp.empty() && o.mtp_draft_vocab.empty())", src)
         self.assertIn('o.draft_fallback != "mtp"', src)
 
 
