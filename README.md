@@ -236,7 +236,7 @@ cmake --build build-q4-sycl-lnl --target strata -j 4
 Mandatory Windows SYCL runtime env vars (`#5914`, `#4698`, `#4712`):
 `SYCL_UR_USE_LEVEL_ZERO_V2=0`, `STRATA_VERIFY_NO_HOST=0`, `STRATA_UMA_HEADROOM_GIB=6`, `ZES_ENABLE_SYSMAN=1`.
 
-Three SYCL fixes found and tested on an Arc 140V laptop are in this branch: the PLE rows are now gathered during decode when `STRATA_VERIFY_NO_HOST=1` runs with experts in the host mirror (before, output turned to garbage after about 15 tokens), Windows `icx` gets `/fp:precise` (it ignored `-fp-model=precise` and built device code with fast math), and the SYCL `DirectFile` / `PleReader` take the `os_cache` parameter from `#8456` (they did not compile). On that laptop the SYCL build decodes about as fast as llama.cpp Vulkan with the native MTP layer but prefills about half as fast; details in [`docs/DANGEROUS_STRATA_FINDINGS.md`](docs/DANGEROUS_STRATA_FINDINGS.md) §13.
+Three SYCL fixes found and tested on an Arc 140V laptop are in this branch: the PLE rows are now gathered during decode when `STRATA_VERIFY_NO_HOST=1` runs with experts in the host mirror (before, output turned to garbage after about 15 tokens), Windows `icx` gets `/fp:precise` (it ignored `-fp-model=precise` and built device code with fast math), and the SYCL `DirectFile` / `PleReader` take the `os_cache` parameter from `#8456` (they did not compile). On that laptop the SYCL build decodes about as fast as llama.cpp Vulkan with the native MTP layer but prefills about half as fast; details in [`docs/DANGEROUS_STRATA_FINDINGS.md`](docs/DANGEROUS_STRATA_FINDINGS.md) §13. The first two fixes are proposed upstream as [#8639](https://github.com/Niko1221/Strata/pull/8639).
 
 ---
 
