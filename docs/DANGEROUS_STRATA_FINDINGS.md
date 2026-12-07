@@ -290,8 +290,8 @@ higher.
   `"stop"` would have thrown those answers away. `"recover"` was 2 answers better, which is within the noise, and it
   does not shorten replies. The scan itself costs about 17 ms on 30,000 words, once every 512 tokens (under 1%).
 - `STRATA_ANSWER_TEMP=0` changed neither accuracy nor answer speed: the DFlash2 acceptance gain from a greedy answer is
-  too small to see. The switch log line appeared in 21 of the 33 runs that closed their thinking (all 30 tool runs); I did not trace the
-  other 12. Tokens after `</think>` in the same verify window still use the old temperature.
+  too small to see. The switch log line appeared in 21 of the 33 runs that closed their thinking (all 30 tool runs). The other 12
+  reached the 12,288-token thinking budget: the server then closes the thinking itself and starts a second pass with `</think>` already in its prompt, so the engine, which switches only on a `</think>` it generates, never switches and the answer keeps 0.55 (15 runs reached the budget; 3 of them then hit the 16K cap, leaving 12). The 21 runs that did switch show no gain either, so the verdict stands. Tokens after `</think>` in the same verify window still use the old temperature.
 - Verdict: both stay off. Neither meets its bar. `"recover"` is harmless if someone sees real endless loops (for
   example with greedy decoding on very long arithmetic, as upstream #1753 describes).
 
