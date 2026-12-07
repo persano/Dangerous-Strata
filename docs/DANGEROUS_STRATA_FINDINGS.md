@@ -155,7 +155,7 @@ I checked upstream, the specialized forks, Basalt / NInfer and four cross-engine
 | 4 | #8491 68 fewer kernels per round | upstream PR (draft) | decode on main | within noise, by its author | yes | medium (conflicts #8341) | Skip |
 | 5 | #8416 DFlash2 Qwen4 geometry | upstream PR | DFlash2 | none: #8341 already has it | — | — | Skip (redundant) |
 | 6 | #8336 Loop + `--batch` | upstream issue | only for `--batch` serving | enables a mode I don't run | — | high | Skip (no code yet) |
-| 7 | #8546 3090 prefill regression in q4-lite 0.1.75.1 | upstream issue | my exact card | — | — | — | Watch: about release binaries; my source builds are measured separately |
+| 7 | #8546 3090 prefill regression in q4-lite 0.1.75.1 | upstream issue | my exact card | the report is on UD-IQ4_XS; on my UD-IQ3_XXS Turbo config the fused prompt kernels are faster (cold prefill 3,785 vs 3,333 tok/s with `STRATA_PF_FUSED=0`) | — | — | Measured: does not affect my setup |
 | 8 | `--kv k8v5` | 4gbVramStrata `1ec548150` | it lives in their separate `src/fourgbvram` engine (qwen35 / gemma4), not q4_lite | VRAM between k8v4 and int8; I already have k8v4 and 24 GB | no | high (new KV format) | Skip |
 | 9 | AVX2 IQ1_M / IQ4_NL multi-token, Q2_0 unpack | 4gbVramStrata `edd89b7b3`, Lamina | CPU experts (Flash-Next IQ1_M) | none: Strata already has multi-token IQ1_M (`iq_avx2_rows.inl`, `dot_rows_wide_iq1m`); I use no Q2_0 | — | — | Skip (redundant) |
 | 10 | PolyStrata AVX2 IQ4_XS / Q4_K multi-row (`0d32efd40`, `c721c9836`) | PolyStrata | CPU experts | none: they live in Poly's `quant/x86/dot_avx2.cpp`; Strata has the same in `kq_avx2.cpp` / `kq_dots_avx2.cpp` and `iq_avx2_rows.inl` | — | — | Confirmed redundant |
@@ -163,14 +163,19 @@ I checked upstream, the specialized forks, Basalt / NInfer and four cross-engine
 | 12 | P100 special kernels | zzzprojectpage | `sm_60` only | none on `sm_86` | — | — | Skip |
 | 13 | Basalt #1697 / #1705 (`tool_choice=required` opens with `<tool_call>` only) | Basalt | tool calling | none: Strata's `forced_call` already does this | — | — | Skip (redundant) |
 | 14 | Basalt #1683 / #1677, NInfer Dec 5–6 commits | Basalt, NInfer | KV-grow eviction, no-VMM arenas, DGX Spark (GB10) FP8 / NVFP4 kernels | none on a 3090 | — | — | Skip |
-| 15 | Async next-layer expert prefetch | KTransformers, llama.cpp | Gaming and Flash-Next (CPU experts) | small: Strata already prefetches the next layer (`ExpertPool::prefetch_next`, `STRATA_L3_PF`) | yes | high | Spec only: profile Flash-Next decode for stalls first |
+| 15 | Async next-layer expert prefetch | KTransformers, llama.cpp | Gaming and Flash-Next (CPU experts) | none measured: Strata already prefetches the next layer (`STRATA_L3_PF`); on Flash-Next, L3 prefetch on (shipped, top 4) / off / top 8 decode 102.6–105.9 tok/s and code-edit 164–167 tok/s when the order effect is removed | yes | high | **Measured, nothing to win**: keep as shipped |
 | 16 | Asymmetric KV | ik_llama.cpp, 4gbVram | long context | already there (`--kv k8v4` on Flash-Next, `int8` on Qwen4) | — | — | Skip |
 | 17 | Grammar / JSON FSM constrained decoding | llama.cpp, SGLang, vLLM | tool calls, JSON mode | low for me: 0 JSON errors in every eval row; `serve/structured.py` validates after generation | yes | high (masks must reach drafts and every verify row) | Spec only, not now |
 | 18 | Radix prefix cache | SGLang | multi-session serving | low for one user: `--prompt-cache N` with tail / spread already reuses prefixes; GDN layers only allow reuse at saved state checkpoints, not at any token | yes | high (KV + GDN state ownership) | Spec only, not now |
 
 Ported this wave: nothing new in engine code, so there was no rebuild and no A/B. Items 1–2 were already in the fork.
-For item 15, a profile of Flash-Next decode should come first: if the CPU expert pool is not waiting on memory, a
-deeper prefetch buys nothing.
+For item 15 I ran the existing prefetch switches on Flash-Next instead of profiling. The first pass made prefetch-off look
+11% faster on code-edit (165 vs 148 tok/s), but the shipped arm ran first; in reverse order on wins (166 vs 164). It was a
+warm-up effect, so a deeper prefetch has nothing to win here. Item 7 is measured too: my build is not hit by #8546.
+
+The CPU governor proposal is now upstream issue [#8557](https://github.com/Niko1221/Strata/issues/8557), with a synthetic
+60 fps CPU-loop proxy: on Qwen4 Gaming decode the foreground chunk takes +4.0 ms over idle with the governor off and +1.9 ms
+with it on (median), with no missed frames and no decode cost on that config.
 
 ## Final quality check (shipped configs, 16-task eval, greedy)
 
