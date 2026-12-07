@@ -213,6 +213,19 @@ chats re-read about 125 tokens. The miss costs 15–40 ms on turns of 0.45–1.1
 state checkpoint (the end of the previous prompt), so a radix tree would not change it; a checkpoint after generation
 would, but the gain is under the bar.
 
+**Radix follow-up (2026-12-07, no GPU).** A checkpoint after generation only helps if the next prompt re-renders the
+previous answer token for token. I checked the three places that could break it. (1) OpenCode's openai-compatible
+client sends the reasoning back as `reasoning_content`, and the Qwen4 template keeps it (`preserve_thinking` defaults to
+true). (2) On tool turns the generated sequence (from the `STRATA_SPEC_TRACE` log) is `.` `</think>` `<tool_call>` ...
+`</tool_call>` `<|im_end|>` with no whitespace between, which is exactly what the template writes back. (3) On long
+thinking turns, 55 of 132 reasoning blocks end with a newline before `</think>`; the template trims it, so the
+re-rendered prompt diverges at the last reasoning token and a post-generation checkpoint could not be resumed. Reuse
+also resumes 4 tokens before the end of the previous prompt (before `<|im_start|>assistant
+<think>`), where the engine
+places its checkpoint. Not checked: whether re-tokenizing the reasoning text gives the same token ids (upstream #8166)
+and whether numeric tool arguments keep their spelling. Verdict unchanged: tool turns could gain the 2–4% ceiling,
+thinking turns often nothing, so it stays unbuilt.
+
 **Grammar bound.** With `STRATA_SPEC_TRACE` I logged all 470 draft rounds of the same probe and counted the rounds whose
 first rejected token sits in a span the Qwen4 XML tool-call grammar forces (`
 <function=` after `<tool_call>`, `
@@ -281,6 +294,45 @@ higher.
   other 12. Tokens after `</think>` in the same verify window still use the old temperature.
 - Verdict: both stay off. Neither meets its bar. `"recover"` is harmless if someone sees real endless loops (for
   example with greedy decoding on very long arithmetic, as upstream #1753 describes).
+
+### 13b. Arc 140V SYCL Round 2 (laptop agent's run, 2026-12-07)
+
+The laptop rebuilt `bleeding-edge` at `588824e` (AOT `lnl`, 135/135 targets, no `-fp-model=precise` warning, so
+`/fp:precise` is active) and ran one change at a time against llama.cpp Vulkan on a 6-task harness with a strict
+2 GB free-RAM stop. These numbers are the laptop agent's; I have not reproduced them. That build predates the #8633
+cherry-pick, so plain decode there still ran T=2 windows.
+
+| Arm | Change | Pass | 4.5K prefill tok/s | Short TTFT s | Decode tok/s | Min free RAM GB |
+|---|---|---|---|---|---|---|
+| A0-plain | UD-IQ4_XS, NO_HOST=1, neutral profile | 2/2 (RAM stop) | 181.1 | 4.85 | 20.4 | 1.76 |
+| A1 | + `STRATA_PF_XMX=2` | 2/2 (RAM stop) | 307.1 | 2.07 | 20.3 | 1.93 |
+| A3a | + `STRATA_WINDOW_SYNC=0` | 6/6 | 313.0 | 2.04 | 20.4 | 2.41 |
+| A3b | `STRATA_WINDOW_SYNC=2` instead | 6/6 | 256.1 | 2.58 | 20.3 | 2.21 |
+| A4 | + real routing profile (7,799 traced pairs) | 6/6 | 316.2 | 1.99 | 20.3 | 2.10 |
+| A5 | + `--kv k8v4` + MTP | 1/1 (RAM stop at 1.99) | — | 2.05 | 34.1 | 1.99 |
+| A5-plain | + `--kv k8v4`, no MTP | 6/6 | 306.3 | 1.97 | 20.3 | 2.37 |
+| A6 | A5-plain + `--spec 4 --suffix-draft 4` (server stripped DFlash2) | 6/6 | 310.8 | 1.45–2.48 | 26.1 | 2.46 |
+| A6 CLI | DFlash2 direct, `--draft-conf 0.6` | runs | — | — | 25.3 (82.5% accepted) | — |
+| A2 | UD-IQ3_XXS | refused at start | — | — | — | — |
+| Vulkan b12992 (round 1) | UD-Q3_K_XL, MTP n=2 | 6/6 | 326.8 | 0.73–1.93 | 29.0 | 0.05 |
+
+- Strata SYCL cleared three of the laptop's four gates (6/6, prefill >= 250 tok/s, short TTFT <= 2.5 s) and missed
+  free RAM >= 4 GB. Vulkan stays the laptop's daily driver.
+- `STRATA_PF_XMX=2` is the big win (+70% prefill, 2.3x faster short TTFT). `STRATA_WINDOW_SYNC=0` ran 6/6 with no hang
+  or TDR on Windows and beat `=2`.
+- A2 is refused with `layer 0's experts are IQ3_XXS/IQ3_S (ggml types 18/21), which this engine has no GPU kernels
+  for`. Its experts are 3.05 GiB smaller (the laptop agent estimates about 5.5 GB free RAM with it), the only route to the RAM gate in sight.
+  The cause is narrow: the SYCL port already had IQ3_XXS / IQ3_S dot products for gate/up, but its down-projection
+  list (`STRATA_D_FMTS` in `engine/sycl/src/kernels/cuda/iq_kernels.dp.cpp`) left out types 18 and 21, which the
+  CUDA list has. Branch `sycl-iq3s-down` adds them (same generic kernels, no new code paths for other types). It is
+  added, unverified on hardware: I cannot compile SYCL here, so it stays off `bleeding-edge` until the laptop builds it
+  and `native_expert_parity` passes on the UD-IQ3_XXS layers.
+- DFlash2 (#8484) loads and runs on Xe2 but is slower than MTP (25.3 vs 34.1 tok/s). Two rough edges: the fork's
+  `terminal/strata_control/drafting.py` (q4_lite branch, `backend != "cuda"`) strips `--draft dflash2` on SYCL, and the
+  SYCL build reads only bf16 selector codebooks, so packs made with `--q4_0-selector` are refused. I left the gate as
+  is: lifting it would make Auto pick the slower drafter.
+- Vulkan side: on b13046, `--spec-draft-n-max 3` and `4` are slower than `2` (27.9 and 20.6 vs 29.7 tok/s) and
+  `-ctv q4_0` decoded 30.2 tok/s; every Vulkan arm hit the 2 GB RAM stop (mmap plus WDDM shared memory).
 
 ## Final quality check (shipped configs, 16-task eval, greedy)
 
