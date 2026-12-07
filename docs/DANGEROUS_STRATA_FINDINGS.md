@@ -130,6 +130,9 @@ Upstream status (checked 2026-12-07 against `Niko1221/Strata` main `209be8e61`, 
 - `kGdnQkv` stride: main still passes `C` (`engine/src/prefill/prefill.cpp:5398`). No open PR or issue mentions it.
 - Related open work on Loop, none of which touches either bug: #8336 (Loop with `--batch > 0`, five batch-path gaps),
   #8197 (alesha-v3 looped Qwen4), #8464 (keep Loop on under file aliases), #8403 (Loop silently off on a 3090 when `model_name` changes).
+- I opened both fixes upstream on 2026-12-07, each on a clean branch from main: [#8548](https://github.com/Niko1221/Strata/pull/8548)
+  (value-head order, authored by Alex Iordanescu) and [#8549](https://github.com/Niko1221/Strata/pull/8549) (stride, using
+  `g.ssm_conv_channels`, credited to @ambu50). That build loads the shipped Loop file and gives bit-identical logits to the build without the fixes.
 
 ### 10. PR14 (keep the expert cache at its planned size) is neutral here
 
@@ -137,6 +140,37 @@ Cold prefill with and without it: 3,832 vs 3,803 tok/s (Turbo), 2,589 vs 2,571 t
 identical. It guards a case where the prompt-loan reserve would starve the expert cache, which none of my configs
 hit. I first thought it cost 7–18% prefill, but that was the cached-prompt number (see "Noise"). Left out to keep the
 stack small; harmless to add.
+
+### 11. Wave D scan (2026-12-07): nothing new worth porting
+
+I checked upstream, the specialized forks, Basalt / NInfer and four cross-engine ideas against my setup: RTX 3090
+(`sm_86`), Qwen4 Gaming (part of the experts on CPU) and Full / Turbo (all experts in VRAM), and Flash-Next `IQ1_M`
+(about 48% of experts on CPU). Upstream main is still `209be8e61`; nothing was merged since.
+
+| # | Item | Source | Relevance to my setup | Expected gain | Bit-exact | Risk | Verdict |
+| :-: | :--- | :--- | :--- | :--- | :-: | :-: | :--- |
+| 1 | Loop CUDA value-head order + `kGdnQkv` stride | alesha-pro #16 / #1 | Loop configs (no effect on the shipped dual-coda file) | correctness for per-projection adapters | yes for my file | low | **Done**: in the fork, opened as #8548 / #8549 |
+| 2 | MSVC `/STACK:16777216` | mine (`9c8ac3395`) | needed by the 64-row build | crash fix | yes | none | **Done**: in the fork, posted on #8341 |
+| 3 | #8212 kvg_trim refill / #8399 `--kv-grow` expert loss | upstream PRs | only with `--kv-grow`, which my configs don't use | claimed +19.8% post-peak decode | n/a | medium (overlaps #8435) | Skip (already evaluated, conflicts) |
+| 4 | #8491 68 fewer kernels per round | upstream PR (draft) | decode on main | within noise, by its author | yes | medium (conflicts #8341) | Skip |
+| 5 | #8416 DFlash2 Qwen4 geometry | upstream PR | DFlash2 | none: #8341 already has it | — | — | Skip (redundant) |
+| 6 | #8336 Loop + `--batch` | upstream issue | only for `--batch` serving | enables a mode I don't run | — | high | Skip (no code yet) |
+| 7 | #8546 3090 prefill regression in q4-lite 0.1.75.1 | upstream issue | my exact card | — | — | — | Watch: about release binaries; my source builds are measured separately |
+| 8 | `--kv k8v5` | 4gbVramStrata `1ec548150` | it lives in their separate `src/fourgbvram` engine (qwen35 / gemma4), not q4_lite | VRAM between k8v4 and int8; I already have k8v4 and 24 GB | no | high (new KV format) | Skip |
+| 9 | AVX2 IQ1_M / IQ4_NL multi-token, Q2_0 unpack | 4gbVramStrata `edd89b7b3`, Lamina | CPU experts (Flash-Next IQ1_M) | none: Strata already has multi-token IQ1_M (`iq_avx2_rows.inl`, `dot_rows_wide_iq1m`); I use no Q2_0 | — | — | Skip (redundant) |
+| 10 | PolyStrata AVX2 IQ4_XS / Q4_K multi-row (`0d32efd40`, `c721c9836`) | PolyStrata | CPU experts | none: they live in Poly's `quant/x86/dot_avx2.cpp`; Strata has the same in `kq_avx2.cpp` / `kq_dots_avx2.cpp` and `iq_avx2_rows.inl` | — | — | Confirmed redundant |
+| 11 | DACAN, FastStrata, 8rapid-strata | forks | Flash-Next / small-VRAM setups | mostly setup scripts, docs and multi-GPU; DACAN shares no history with Strata | — | — | Skip |
+| 12 | P100 special kernels | zzzprojectpage | `sm_60` only | none on `sm_86` | — | — | Skip |
+| 13 | Basalt #1697 / #1705 (`tool_choice=required` opens with `<tool_call>` only) | Basalt | tool calling | none: Strata's `forced_call` already does this | — | — | Skip (redundant) |
+| 14 | Basalt #1683 / #1677, NInfer Dec 5–6 commits | Basalt, NInfer | KV-grow eviction, no-VMM arenas, DGX Spark (GB10) FP8 / NVFP4 kernels | none on a 3090 | — | — | Skip |
+| 15 | Async next-layer expert prefetch | KTransformers, llama.cpp | Gaming and Flash-Next (CPU experts) | small: Strata already prefetches the next layer (`ExpertPool::prefetch_next`, `STRATA_L3_PF`) | yes | high | Spec only: profile Flash-Next decode for stalls first |
+| 16 | Asymmetric KV | ik_llama.cpp, 4gbVram | long context | already there (`--kv k8v4` on Flash-Next, `int8` on Qwen4) | — | — | Skip |
+| 17 | Grammar / JSON FSM constrained decoding | llama.cpp, SGLang, vLLM | tool calls, JSON mode | low for me: 0 JSON errors in every eval row; `serve/structured.py` validates after generation | yes | high (masks must reach drafts and every verify row) | Spec only, not now |
+| 18 | Radix prefix cache | SGLang | multi-session serving | low for one user: `--prompt-cache N` with tail / spread already reuses prefixes; GDN layers only allow reuse at saved state checkpoints, not at any token | yes | high (KV + GDN state ownership) | Spec only, not now |
+
+Ported this wave: nothing new in engine code, so there was no rebuild and no A/B. Items 1–2 were already in the fork.
+For item 15, a profile of Flash-Next decode should come first: if the CPU expert pool is not waiting on memory, a
+deeper prefetch buys nothing.
 
 ## Final quality check (shipped configs, 16-task eval, greedy)
 
@@ -151,15 +185,16 @@ stack small; harmless to add.
 
 ## Known issues
 
-- `tests/terminal/test_drafting*.py::test_the_engine_takes_the_vocabulary_file_alone` fails: it asserts the literal
-  `(o.mtp.empty() && o.mtp_draft_vocab.empty())` in `generate.cpp`, which my standalone `STRATA_DF2_HEAD=native`
-  patch changed on purpose. The behavior is intended; the test needs updating.
+- Fixed in `04d4b9eb3`: `test_drafting.py::test_the_engine_takes_the_vocabulary_file_alone` now expects the
+  `STRATA_DF2_HEAD=native` standalone condition. The `test_drafting*` files pass (443 passed, 1 skipped).
 - The 64-row window adds about 360 MiB of verify buffers. Fine on 24 GB; on 6–8 GB cards use a 16-row build.
 
 ## Ideas for upstream
 
 1. Ship `STRATA_MOE_SH9` gated by expert type, not globally: it helps GSQ `IQ2_*`, hurts Unsloth i-quants.
-2. When `STRATA_WINDOW_MAX_T > 16` on MSVC, set `/STACK:16777216` in `strata_gpu_engine.cmake`.
+2. When `STRATA_WINDOW_MAX_T > 16` on MSVC, set `/STACK:16777216` in `strata_gpu_engine.cmake`. Main refuses widths
+   over 16, so this only matters for #8341's 32 / 64-row build; I posted it there
+   ([comment](https://github.com/Niko1221/Strata/pull/8341#issuecomment-7472081065)) instead of opening a PR against main.
 3. Re-enable 7-draft DFlash2 by default on 64-row builds, or document `STRATA_DF2_SPEC7=1`.
 4. Raise the I2-style eval budgets: 512 tokens is right at the edge for Qwen4's reasoning on that task.
 5. `quant_quality.py` compare would benefit from a "Loop on vs off" preset — the 5% agent-transcript perplexity win
