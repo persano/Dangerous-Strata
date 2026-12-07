@@ -362,13 +362,16 @@ What I changed to get there:
 - The DFlash2 pack loads unchanged (16 heads, 4 K/V, `kv_dup 2` passes upstream's geometry check) and draft
   acceptance is the same, so no repack.
 
-The -2% plain decode is still open. Per draft round the new stack takes about 6% longer (1,235 ms for 86 rounds vs
+Most of the -2% plain decode came from `#8517`, which the first `0.1.76` stack did not carry. Before that port, per draft round the new stack takes about 6% longer (1,235 ms for 86 rounds vs
 1,212 ms for 90 rounds on the same 340 tokens), with the same acceptance, so the cost sits in verify or drafter compute.
 What I ruled out: dense INT8 tensor cores (turning them off costs code-edit, not decode), `STRATA_HC_BF16TC`, the
 `sm_86` BV=8 and NT512 unlocks (+0.4%, noise), the `w2_3090` kernels (opt-in, off in my configs) and the empty-chunk
-skip (upstream already bounds it). `STRATA_DECODE_TIMING` prints nothing on the DFlash2 path. Not yet tried: `#8517`
-(SWAR sign negation and sub-16 kernels for `IQ3_XXS`, the quant this model uses), which the new branch does not carry,
-and the remaining alesha-pro ports (`cfaaaa253`, `5b249d62a`, `91d031dbd`, the SuffixDrafter commits). The bleeding-only
+skip (upstream already bounds it). `STRATA_DECODE_TIMING` prints nothing on the DFlash2 path. Upstream `0.1.76` already
+has its own sub-16/sub-8 kernels, so I ported only `#8517`'s SWAR sign negation for `IQ3_XXS`/`IQ3_S` (the quants this
+model uses) into `Split<18>`/`Split<21>`. A/B on Turbo, base/test/base/test: plain decode 282.1/280.6 -> 286.4/285.3
+tok/s (+1.6%), code-edit 877/870 -> 899/895 tok/s (+2.7%), cold prefill unchanged. 16-task eval: 16/16, avg decode
+252.3 -> 260.9 tok/s, needle TTFT 1.088 -> 1.063 s. Adopted. With it the stack sits within about 0.5% of the previous
+`bleeding-edge` on plain decode. Not tried: the remaining alesha-pro ports (`cfaaaa253`, `5b249d62a`, `91d031dbd`, the SuffixDrafter commits). The bleeding-only
 kernels `vhead_q6k16`, `route_plan16` and `i8t_ampere` are also not on the new branch.
 
 I adopted the `0.1.76` stack anyway: quality is equal and every real-use number is up except this one.
