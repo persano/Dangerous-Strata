@@ -187,7 +187,7 @@ deeper prefetch buys nothing.
 
 - Fixed in `04d4b9eb3`: `test_drafting.py::test_the_engine_takes_the_vocabulary_file_alone` now expects the
   `STRATA_DF2_HEAD=native` standalone condition. The `test_drafting*` files pass (443 passed, 1 skipped).
-- The 64-row window adds about 360 MiB of verify buffers. Fine on 24 GB; on 6–8 GB cards use a 16-row build.
+- The 64-row window allocates about 360 MiB of verify buffers (the whole-GPU nvidia-smi delta in the A/B was about +250 MiB). Fine on 24 GB; on 6–8 GB cards use a 16-row build.
 
 ## Ideas for upstream
 
