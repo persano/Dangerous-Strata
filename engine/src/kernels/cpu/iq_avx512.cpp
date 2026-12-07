@@ -70,6 +70,10 @@ inline __m512i scales4(int s0, int s1, int s2, int s3) {
     const __m512i idx = _mm512_set_epi16(3, 3, 3, 3, 3, 3, 3, 3, 2, 2, 2, 2, 2, 2, 2, 2, 1, 1, 1, 1, 1, 1, 1, 1,
                                          0, 0, 0, 0, 0, 0, 0, 0);
     const uint64_t packed = (uint64_t) (uint16_t) s0 | ((uint64_t) (uint16_t) s1 << 16) |
+                            ((uint64_t) (uint16_t) s2 << 32) | ((uint64_t) (uint16_t) s3 << 48);
+    return _mm512_permutexvar_epi16(idx, _mm512_set1_epi64((long long) packed));
+}
+
 // 16x 32-bit table lookups assembled in vector registers (vmovss + vpunpckldq/lqdq + vinserti128/64x4):
 // avoids 16 scalar GPR->ZMM packs in IQ3_XXS / IQ3_S when !gather (bit-exact with _mm512_set_epi32)
 inline __m128i tab4_u32(const uint32_t* t, size_t a, size_t b, size_t c, size_t d) {
@@ -90,9 +94,6 @@ inline __m512i tab16_u32(const uint32_t* t, size_t i0, size_t i1, size_t i2, siz
                          size_t i12, size_t i13, size_t i14, size_t i15) {
     return _mm512_inserti64x4(_mm512_castsi256_si512(tab8_u32(t, i0, i1, i2, i3, i4, i5, i6, i7)),
                               tab8_u32(t, i8, i9, i10, i11, i12, i13, i14, i15), 1);
-}
-                            ((uint64_t) (uint16_t) s2 << 32) | ((uint64_t) (uint16_t) s3 << 48);
-    return _mm512_permutexvar_epi16(idx, _mm512_set1_epi64((long long) packed));
 }
 
 // ---- per format: 64 values (chunk j of a 256-value block) -> grid magnitudes, sign mask, scales
