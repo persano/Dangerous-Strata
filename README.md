@@ -95,20 +95,20 @@ All core engine architecture and almost every optimization below comes from [**@
 Cherry-picked from [@alesha-pro](https://github.com/alesha-pro)'s `sm_86` fork. Authors kept in `git log`; [@RustingStudio](https://github.com/RustingStudio) pointed me to it and verified the idea.
 | Commit(s) | Author | What It Brings |
 | :--- | :--- | :--- |
-| `7773dd6fa`, `27421c390` | [@alesha-pro](https://github.com/alesha-pro) | SuffixDrafter v5 (6-gram + cursor + shadow) and lazy JSON/diff shadow drafter (ports `#8308`) — the code-edit speedup |
-| `91d031dbd`, `5b249d62a`, `8b12f5566` | [@alesha-pro](https://github.com/alesha-pro) | Batched GDN QFUSE (`#8311`), BV=8 1-warp GDN verify (`#8312`), self-commit QFUSE, `STRATA_GDN_SPLIT`, `STRATA_BATCH_WIN_MAX` |
-| `e761b8968`, `1045d14b5` | [@alesha-pro](https://github.com/alesha-pro) | `w2_3090` / `q4_lite` GR down/mid/up kernels; DFlash2 skip of empty attention chunks (0-ULP) |
-| `b1e6d3451`, `b0b87fe5e` | [@RubenTorney](https://github.com/RubenTorney) | `sm_86` 80+ SM interleaved MMVQ tables + multi-row Q8_0; `prompt_attn_i8v3` for `G <= 8` |
-| `43463aa8c` | [@zacharyblasczyk](https://github.com/zacharyblasczyk) | Zero-borrow owned-chunk prefill fast path when 100% of experts are resident |
-| `cfaaaa253`, `6d4fb7303`, `abb8cf3c5`, `31bf7e18f`, `3b8f5b9bb`, `caa46e030`, `6f87d4e56`, `4ccf53c44`, `ecb15e506`, `f8638fa80` | [@alesha-pro](https://github.com/alesha-pro) (`#8344` by [@nentor](https://github.com/nentor)) | `STRATA_MOE_SH9` kernels, GSQ-RCO `IQ2_*` down kernels, QSA prompt-attention and split rules, DFlash2 pack preservation, PLE residual guard, Jinja2 `< 3.1` filter fallback |
+| `8d35fe53a`, `f3599b20b` | [@alesha-pro](https://github.com/alesha-pro) | SuffixDrafter v5 (6-gram + cursor + shadow) and lazy JSON/diff shadow drafter (ports `#8308`) — the code-edit speedup |
+| `bddccd5ba`, `3a0f1a97b`, `7b71e0be5` | [@alesha-pro](https://github.com/alesha-pro) | Batched GDN QFUSE (`#8311`), BV=8 1-warp GDN verify (`#8312`), self-commit QFUSE, `STRATA_GDN_SPLIT`, `STRATA_BATCH_WIN_MAX` |
+| `ca0d47b4e`, `68df29d16` | [@alesha-pro](https://github.com/alesha-pro) | `w2_3090` / `q4_lite` GR down/mid/up kernels; DFlash2 skip of empty attention chunks (0-ULP) |
+| `ad23d47ba`, `0fae8c24a` | [@RubenTorney](https://github.com/RubenTorney) | `sm_86` 80+ SM interleaved MMVQ tables + multi-row Q8_0; `prompt_attn_i8v3` for `G <= 8` |
+| `b9e223772` | [@zacharyblasczyk](https://github.com/zacharyblasczyk) | Zero-borrow owned-chunk prefill fast path when 100% of experts are resident |
+| `22e2cc22d`, `41951ef93`, `5732111f7`, `ad0f6e6fb`, `e26e72c17`, `a0f3de527`, `bade0677a`, `e3d393def`, `680deabee`, `39d9c09e0` | [@alesha-pro](https://github.com/alesha-pro) (`#8344` by [@nentor](https://github.com/nentor)) | `STRATA_MOE_SH9` kernels, GSQ-RCO `IQ2_*` down kernels, QSA prompt-attention and split rules, DFlash2 pack preservation, PLE residual guard, Jinja2 `< 3.1` filter fallback |
 
 ### Wave D Fixes
 | Commit | Author | What It Brings |
 | :--- | :--- | :--- |
-| `854153db8` | Alex Iordanescu (alesha-pro PR16) | Loop adapter: upload GDN LoRAs in the GGUF's value-head order (per-projection LoRA format; the shipped dual-coda Loop file is unaffected — bit-identical logits) |
-| `990804a14` | me (from alesha-pro PR1) | Prefill: pass the qkv width (`g.ssm_conv_channels`) as the `kGdnQkv` LoRA stride (refined in `1f081548f`) |
-| `a91eeb15c` | [@Cid-oe](https://github.com/Cid-oe) ([Niko1221/Strata#8536](https://github.com/Niko1221/Strata/pull/8536)) | Fix `-h/--help` SIGSEGV via `fputs` in `usage()` |
-| `9c8ac3395` | me | MSVC `/STACK:16777216` so 64-row verify windows don't overflow the 1 MiB main stack (`0xC00000FD`) |
+| `0a38b1dc2` | Alex Iordanescu (alesha-pro PR16) | Loop adapter: upload GDN LoRAs in the GGUF's value-head order (per-projection LoRA format; the shipped dual-coda Loop file is unaffected — bit-identical logits) |
+| `3351f14cb` | me (from alesha-pro PR1) | Prefill: pass the qkv width (`g.ssm_conv_channels`) as the `kGdnQkv` LoRA stride (refined in `42ea5c48c`) |
+| `5c4e16bfb` | [@Cid-oe](https://github.com/Cid-oe) ([Niko1221/Strata#8536](https://github.com/Niko1221/Strata/pull/8536)) | Fix `-h/--help` SIGSEGV via `fputs` in `usage()` |
+| `286369f47` | me | MSVC `/STACK:16777216` so 64-row verify windows don't overflow the 1 MiB main stack (`0xC00000FD`) |
 
 ---
 

@@ -46,7 +46,7 @@ the idle desktop baseline dropped ~850 MiB between arms 2 and 3, so compare agai
   are the fastest arm on both decode and code-edit.
 - `SPEC7=1` is required on 64-row builds: upstream `dbe93dbba` turns the 7-draft DFlash2 path off by default there.
 - The 64-row build needs `-DSTRATA_WINDOW_MAX_T=64` *and* a bigger MSVC main stack: without `/STACK:16777216` the
-  server dies at startup with `0xC00000FD` (stack overflow). Fix: `9c8ac3395`.
+  server dies at startup with `0xC00000FD` (stack overflow). Fix: `286369f47`.
 
 ### 2. `STRATA_MOE_SH9` hurts on `UD-IQ3_XXS`
 
@@ -114,8 +114,8 @@ Top-1 agreement between the two is 95.9%, so the Loop changes about one token in
 
 ### 9. The Loop adapter fixes (alesha PR16 / PR1) are correct but change nothing for the shipped adapter
 
-- `854153db8` (Alex Iordanescu): upload GDN LoRAs in the GGUF's value-head order (tiled vs grouped `v` heads).
-- `990804a14` + `1f081548f`: pass the qkv width as the `kGdnQkv` LoRA stride in prefill (a local `C`, the chunk size, shadowed the qkv width; the first fix used `D`, which matches it on every shipped geometry except q4_big).
+- `0a38b1dc2` (Alex Iordanescu): upload GDN LoRAs in the GGUF's value-head order (tiled vs grouped `v` heads).
+- `3351f14cb` + `42ea5c48c`: pass the qkv width as the `kGdnQkv` LoRA stride in prefill (a local `C`, the chunk size, shadowed the qkv width; the first fix used `D`, which matches it on every shipped geometry except q4_big).
 
 Both bugs are real but live in the **per-projection** LoRA loader (`upload_folded_lora`, the `*.lora_a/b` format).
 The shipped `Qwen4-35B-A3B-Loop.safetensors` is the `strata_dual_coda_loop_v1` format (residual `attn/mlp` LoRAs +
@@ -150,7 +150,7 @@ I checked upstream, the specialized forks, Basalt / NInfer and four cross-engine
 | # | Item | Source | Relevance to my setup | Expected gain | Bit-exact | Risk | Verdict |
 | :-: | :--- | :--- | :--- | :--- | :-: | :-: | :--- |
 | 1 | Loop CUDA value-head order + `kGdnQkv` stride | alesha-pro #16 / #1 | Loop configs (no effect on the shipped dual-coda file) | correctness for per-projection adapters | yes for my file | low | **Done**: in the fork, opened as #8548 / #8549 |
-| 2 | MSVC `/STACK:16777216` | mine (`9c8ac3395`) | needed by the 64-row build | crash fix | yes | none | **Done**: in the fork, posted on #8341 |
+| 2 | MSVC `/STACK:16777216` | mine (`286369f47`) | needed by the 64-row build | crash fix | yes | none | **Done**: in the fork, posted on #8341 |
 | 3 | #8212 kvg_trim refill / #8399 `--kv-grow` expert loss | upstream PRs | only with `--kv-grow`, which my configs don't use | claimed +19.8% post-peak decode | n/a | medium (overlaps #8435) | Skip (already evaluated, conflicts) |
 | 4 | #8491 68 fewer kernels per round | upstream PR (draft) | decode on main | within noise, by its author | yes | medium (conflicts #8341) | Skip |
 | 5 | #8416 DFlash2 Qwen4 geometry | upstream PR | DFlash2 | none: #8341 already has it | — | — | Skip (redundant) |
@@ -297,7 +297,7 @@ higher.
 
 ### 13b. Arc 140V SYCL Round 2 (laptop agent's run, 2026-12-07)
 
-The laptop rebuilt `bleeding-edge` at `588824e` (AOT `lnl`, 135/135 targets, no `-fp-model=precise` warning, so
+The laptop rebuilt `bleeding-edge` at `72b629f` (AOT `lnl`, 135/135 targets, no `-fp-model=precise` warning, so
 `/fp:precise` is active) and ran one change at a time against llama.cpp Vulkan on a 6-task harness with a strict
 2 GB free-RAM stop. These numbers are the laptop agent's; I have not reproduced them. That build predates the #8633
 cherry-pick, so plain decode there still ran T=2 windows.
@@ -356,18 +356,18 @@ laptop agent's numbers; Round 5 I ran myself on the laptop over SSH.
 - The `iq3_xxs avx2 gate rows vs ggml vec_dot: rel 1e+33` failures in the SYCL `native_expert_parity` were a harness bug,
   not a kernel bug: the SYCL copy of the test never called `ggml_cpu_init()`, so ggml's `vec_dot` reference returned 0.
   `STRATA_NO_AVXVNNI=1` and `STRATA_IQ256_GATHER=0` gave identical numbers, which pointed at the reference. With the
-  call added (`f96e546d8`) the check reads 3e-8 and the run is 0 failures on layers 0/12/23/24/32/39 and synthetic.
+  call added (`372f0cdc7`) the check reads 3e-8 and the run is 0 failures on layers 0/12/23/24/32/39 and synthetic.
   The test needs `Q4KQ_PARITY_EMBD=2048 Q4KQ_PARITY_FF=512` for Qwen4; without them it stops at "expert geometry is
   not whole blocks".
 - Upstream `0.1.76` does not compile for SYCL: `kv_stream.hpp` uses `kWindowMaxT`, which the SYCL copy of
-  `qsa_decode_attn.hpp` does not pull in. Including `window_limits.hpp` in `kv_stream.hpp` fixes it (`fdda19fee`).
+  `qsa_decode_attn.hpp` does not pull in. Including `window_limits.hpp` in `kv_stream.hpp` fixes it (`693f7b95a`).
 - Branch `sycl-iq3s-down-0176` (the IQ3 down kernels plus both fixes on `0.1.76`) matches the shipped build within
   noise, so the laptop stays on the shipped build for now; the branch is ready for a PR.
 
 ### 14. Rebase onto upstream 0.1.76 (2026-12-07)
 
 The maintainer closed `#8341` because upstream `#8211` (engine `0.1.76`, release `v0.2.28`) covers it, so I rebuilt
-the stack on upstream `7f7dda380` as `sync-0176` and compared it with the previous `bleeding-edge` binary (`c3b078bbf`,
+the stack on upstream `7f7dda380` as `sync-0176` and compared it with the previous `bleeding-edge` binary (`e0b0e8834`,
 kept as `backup/bleeding-edge-pre0176`) on the same harness. Turbo, `UD-IQ3_XXS`, 3 runs per arm, two rounds:
 
 | Measure | Previous `bleeding-edge` | `0.1.76` stack | Change |
@@ -401,7 +401,7 @@ has its own sub-16/sub-8 kernels, so I ported only `#8517`'s SWAR sign negation 
 model uses) into `Split<18>`/`Split<21>`. A/B on Turbo, base/test/base/test: plain decode 282.1/280.6 -> 286.4/285.3
 tok/s (+1.6%), code-edit 877/870 -> 899/895 tok/s (+2.7%), cold prefill unchanged. 16-task eval: 16/16, avg decode
 252.3 -> 260.9 tok/s, needle TTFT 1.088 -> 1.063 s. Adopted. With it the stack sits within about 0.5% of the previous
-`bleeding-edge` on plain decode. Not tried: the remaining alesha-pro ports (`cfaaaa253`, `5b249d62a`, `91d031dbd`, the SuffixDrafter commits). The bleeding-only
+`bleeding-edge` on plain decode. Not tried: the remaining alesha-pro ports (`22e2cc22d`, `3a0f1a97b`, `bddccd5ba`, the SuffixDrafter commits). The bleeding-only
 kernels `vhead_q6k16`, `route_plan16` and `i8t_ampere` are also not on the new branch.
 
 I adopted the `0.1.76` stack anyway: quality is equal and every real-use number is up except this one.
@@ -426,12 +426,12 @@ Flash-Next (`main` target) rebuilt on `0.1.76` is slower: decode 102.6/101.2 -> 
 cold prefill unchanged. `STRATA_KV_SHORT_FAST`, which I did not carry to `0.1.76`, is not the cause: on the old build it
 measures 105.0/104.4 on vs 104.6/104.8 off. Pure upstream is not the cause either: `0.1.75` vs `0.1.76` without my
 patches measured 97.6/100.8 vs 102.7/99.6. So the loss sits in my `0.1.76` patch stack. A bisect over that stack was
-inconclusive: several commits do not build on their own (an `iq_avx512.cpp` merge slip fixed later in `8642573d4`), and
+inconclusive: several commits do not build on their own (an `iq_avx512.cpp` merge slip fixed later in `708f0e561`), and
 a game held the GPU at 91% during most steps, so even the reference arm swung from 100 to 34 tok/s. `bin\main` stays on
 the pre-`0.1.76` build for now.
 
 I reran the bisect on an idle PC overnight (2026-12-08), this time over the old stack, to find the commit that made it
-fast. It points to `91d031dbd` ("wave4"), which turned on three batch defaults for sm_86 (`STRATA_BATCH_SIDE_MIXER`,
+fast. It points to `bddccd5ba` ("wave4"), which turned on three batch defaults for sm_86 (`STRATA_BATCH_SIDE_MIXER`,
 `STRATA_BATCH_QSA_STREAM_OPT`, `STRATA_BATCH_SLOT_RUNS`), added a QFUSE self-commit path to the grouped GDN step, and
 made the batch window size tunable. On `0.1.76` those three defaults are only on for the sm_120 card. Setting them by
 hand on the `0.1.76` build did not change anything: code-edit 160.0 / 161.2 with them vs 162.2 / 160.5 without.
@@ -570,7 +570,7 @@ A Loop adapter and a regular LoRA stack: Loop's own per-pass deltas use `--loop-
 
 ## Known issues
 
-- Fixed in `04d4b9eb3`: `test_drafting.py::test_the_engine_takes_the_vocabulary_file_alone` now expects the
+- Fixed in `7f6ff101f`: `test_drafting.py::test_the_engine_takes_the_vocabulary_file_alone` now expects the
   `STRATA_DF2_HEAD=native` standalone condition. The `test_drafting*` files pass (443 passed, 1 skipped).
 - The 64-row window allocates about 360 MiB of verify buffers (the whole-GPU nvidia-smi delta in the A/B was about +250 MiB). Fine on 24 GB; on 6–8 GB cards use a 16-row build.
 
