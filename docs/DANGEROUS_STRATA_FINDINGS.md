@@ -428,7 +428,28 @@ measures 105.0/104.4 on vs 104.6/104.8 off. Pure upstream is not the cause eithe
 patches measured 97.6/100.8 vs 102.7/99.6. So the loss sits in my `0.1.76` patch stack. A bisect over that stack was
 inconclusive: several commits do not build on their own (an `iq_avx512.cpp` merge slip fixed later in `8642573d4`), and
 a game held the GPU at 91% during most steps, so even the reference arm swung from 100 to 34 tok/s. `bin\main` stays on
-the pre-`0.1.76` build until I rerun the bisect on an idle GPU.
+the pre-`0.1.76` build for now.
+
+I reran the bisect on an idle PC overnight (2026-12-08), this time over the old stack, to find the commit that made it
+fast. It points to `91d031dbd` ("wave4"), which turned on three batch defaults for sm_86 (`STRATA_BATCH_SIDE_MIXER`,
+`STRATA_BATCH_QSA_STREAM_OPT`, `STRATA_BATCH_SLOT_RUNS`), added a QFUSE self-commit path to the grouped GDN step, and
+made the batch window size tunable. On `0.1.76` those three defaults are only on for the sm_120 card. Setting them by
+hand on the `0.1.76` build did not change anything: code-edit 160.0 / 161.2 with them vs 162.2 / 160.5 without.
+
+The repeat runs explain most of the gap differently. Each run is one server start, old and new builds interleaved:
+
+| Run (time) | Old build decode / edit | `0.1.76` decode / edit |
+| :--- | :--- | :--- |
+| 00:14-00:27, 4 pairs | 100.8-101.2 / 158-164 | 94.1-94.9 / 140-152 |
+| 03:30-03:41, 2 pairs + 2 forced-default arms | 102.3-104.0 / 163-165 | 102.5-106.0 / 160-162 |
+| 03:42-04:00, 4 pairs | 103.2-104.2 / 162-165 | 1st: 94.2 / 134-147, others 104.1-104.2 / 161 |
+
+So the `0.1.76` build is bimodal. Some server starts run 7-9% slower for the whole session, and others match the old
+build on decode and are about 2% behind on code-edit. The old build never landed in the slow mode in the same runs.
+The engine logs of a slow and a fast start of the same binary only differ in timings: same expert cache, same lend
+slots, same RAM copy, same VRAM and same draft acceptance. 7 of the 14 `0.1.76` starts were slow, and they clustered
+around midnight, so I cannot rule out something outside the engine. `bin\main` stays on the pre-`0.1.76` build, and
+I am not porting `91d031dbd` on top of `0.1.76` until I can make the slow mode show up on purpose.
 
 ## Final quality check (shipped configs, 16-task eval, greedy)
 
