@@ -463,8 +463,10 @@ uses its fixed cost table instead of the round times, and the bimodality goes aw
 | `0.1.76` | live round times | 8 | 98.8-104.4 | 150.1-161.6 |
 | `0.1.76` | `STRATA_SPEC_FIXED=1` | 6 | 104.6-105.1 | 160.9-162.1 |
 
-`0.1.76` with the fixed table is steady but still about 1.5% behind the old build on code-edit, so `bin\main` stays on
-the pre-`0.1.76` build. When I move Flash-Next to `0.1.76`, I will ship it with `STRATA_SPEC_FIXED=1`.
+`0.1.76` with the fixed table is steady and about 1.5% behind the old build on code-edit. I took that cost so Qwen4 and
+Flash-Next run the same engine base: `bin\main` is now the `0.1.76` build, and the Flash-Next config sets
+`STRATA_SPEC_FIXED=1`. The previous build stays in `bin\main_pre0176`. 16-task eval after the switch: 15/16, 0 JSON
+errors, 0 leaked XML; the miss is `I8_format_constraint`, as before.
 
 ### 14b. Community Loop adapter on Gaming (2026-12-08)
 
