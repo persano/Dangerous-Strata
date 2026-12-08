@@ -446,10 +446,25 @@ The repeat runs explain most of the gap differently. Each run is one server star
 
 So the `0.1.76` build is bimodal. Some server starts run 7-9% slower for the whole session, and others match the old
 build on decode and are about 2% behind on code-edit. The old build never landed in the slow mode in the same runs.
-The engine logs of a slow and a fast start of the same binary only differ in timings: same expert cache, same lend
-slots, same RAM copy, same VRAM and same draft acceptance. 7 of the 14 `0.1.76` starts were slow, and they clustered
-around midnight, so I cannot rule out something outside the engine. `bin\main` stays on the pre-`0.1.76` build, and
-I am not porting `91d031dbd` on top of `0.1.76` until I can make the slow mode show up on purpose.
+The startup lines of a slow and a fast start of the same binary only differ in timings: same expert cache, same lend
+slots, same RAM copy and same VRAM. 7 of the first 14 `0.1.76` starts were slow.
+
+Eight back-to-back starts of the `0.1.76` build reproduced it: three landed at about 151 tok/s code-edit and five at
+about 161. The two modes are deterministic. Every slow start accepts 736-737 drafts on the edit task and runs 109
+suffix-draft windows, and every fast start accepts 764-767 and runs 88. The draft policy picks each verify window's
+size from live round times, so a few milliseconds of noise early in the session send it down one path or the other.
+The old build lands on the fast path in almost every start (767-776 accepted). With `STRATA_SPEC_FIXED=1` the policy
+uses its fixed cost table instead of the round times, and the bimodality goes away:
+
+| Build | Policy | Starts | Decode | Code-edit |
+| :--- | :--- | :---: | ---: | ---: |
+| old (`bin\main`) | live round times | 2 | 104.3 / 104.5 | 163.1 / 164.1 |
+| old | `STRATA_SPEC_FIXED=1` | 2 | 104.9 / 104.7 | 160.2 / 160.1 |
+| `0.1.76` | live round times | 8 | 98.8-104.4 | 150.1-161.6 |
+| `0.1.76` | `STRATA_SPEC_FIXED=1` | 6 | 104.6-105.1 | 160.9-162.1 |
+
+`0.1.76` with the fixed table is steady but still about 1.5% behind the old build on code-edit, so `bin\main` stays on
+the pre-`0.1.76` build. When I move Flash-Next to `0.1.76`, I will ship it with `STRATA_SPEC_FIXED=1`.
 
 ### 14b. Community Loop adapter on Gaming (2026-12-08)
 
