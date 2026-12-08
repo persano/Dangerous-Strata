@@ -744,7 +744,7 @@ STRATA_SERVE_FLAGS = _HaloFlagDict({"--model": 1, "--native": 1, "--ple-gguf": 1
                       # STRATA_SERVE_IGNORED path which at least says "accepted and ignored".
                       "--lookup": 1, "--lookup-max-t": 1, "--lookup-cons": 1, "--num-draft": 1,
                       "--mtp-tail": 1, "--mtp-vocab": 1, "--mtp-conf": 1, "--mtp-screen": 1,
-                      "--spec-min-p": 1, "--spec-eager": 1, "--spec-host": 1,
+                      "--spec-min-p": 1, "--spec-eager": 0, "--spec-host": 0,   # switches: no value (q4_main.cpp), same fix as upstream #8867
                       **{k: 1 for k in STRATA_DFLASH2_FLAGS}})      # the Loop flags: only with a Loop ready for the build (serve strips them otherwise)
 #: `--kv` is in the table for when the host takes it, but passed ONLY when strata_kv_flag_ready() (KV_READY of the "strata" source); before that serve drops it with the usual one line (exit 2 otherwise)
 STRATA_SERVE_GATED = ("--kv", "--parallel", "--batch", "--slots", "--vision", "--vision-device", "--vision-max-pixels", *STRATA_DFLASH2_FLAGS)
