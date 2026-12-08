@@ -1431,7 +1431,7 @@ void usage() {
                  "  --loop-cd-think-ids START END  <think> and </think> token IDs (default 248068 248069; implies --loop-cd-thinking)\n"
 #endif
                  "  --lora FILE / --lora-scaled FILE:SCALE[,...]  a LoRA adapter GGUF (llama.cpp's format) on the\n"
-                 "                       ssm_out / attn_output projections and output.weight.  --serve: requests\n"
+                 "                       ssm_out, attn_q/k/v/output projections and output.weight.  --serve: requests\n"
                  "                       switch it (lora=0|1)\n"
                  "  --no-token-graph     A/B: two graphs per layer (the host launches each) instead of one per token\n"
                  "  --no-fused-gr        A/B: the six-kernel hyper-connection read and a separate write (native)\n"
@@ -4172,6 +4172,24 @@ int main(int argc, char** argv) {
             return argv[++i];
         };
         bool parsed = true;
+        // outside the else-if chain below: one more link there passes MSVC's nesting limit (C1061)
+        if (a == "--lora") { o.lora_files.push_back({next("--lora"), 1.0f}); continue; }
+        if (a == "--lora-scaled") {
+            // FILE:SCALE, comma-separated; the LAST colon splits (as --control-vector-scaled)
+            std::stringstream list(next("--lora-scaled"));
+            std::string item;
+            while (std::getline(list, item, ',')) {
+                const size_t colon = item.rfind(':');
+                char* end = nullptr;
+                const float sc = colon == std::string::npos ? 0.0f : std::strtof(item.c_str() + colon + 1, &end);
+                if (colon == std::string::npos || colon == 0 || end == item.c_str() + colon + 1 || *end != '\0') {
+                    std::fprintf(stderr, "--lora-scaled: expected FILE:SCALE, got '%s'\n", item.c_str());
+                    return 2;
+                }
+                o.lora_files.push_back({item.substr(0, colon), sc});
+            }
+            continue;
+        }
         if (a == "--help" || a == "-h") { usage(); return 0; }
         else if (a == "--gpu") { (void) next("--gpu"); }   // applied at startup, before any CUDA call
         else if (a == "--pack") o.pack = next("--pack");
@@ -4522,22 +4540,6 @@ int main(int argc, char** argv) {
                     return 2;
                 }
                 o.cvec_files.push_back({item.substr(0, colon), sc});
-            }
-        }
-        else if (a == "--lora") o.lora_files.push_back({next("--lora"), 1.0f});
-        else if (a == "--lora-scaled") {
-            // FILE:SCALE, comma-separated; the LAST colon splits (as --control-vector-scaled)
-            std::stringstream list(next("--lora-scaled"));
-            std::string item;
-            while (std::getline(list, item, ',')) {
-                const size_t colon = item.rfind(':');
-                char* end = nullptr;
-                const float sc = colon == std::string::npos ? 0.0f : std::strtof(item.c_str() + colon + 1, &end);
-                if (colon == std::string::npos || colon == 0 || end == item.c_str() + colon + 1 || *end != '\0') {
-                    std::fprintf(stderr, "--lora-scaled: expected FILE:SCALE, got '%s'\n", item.c_str());
-                    return 2;
-                }
-                o.lora_files.push_back({item.substr(0, colon), sc});
             }
         }
         else if (a == "--control-vector-layer-range") {
