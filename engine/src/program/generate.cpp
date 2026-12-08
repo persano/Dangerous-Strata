@@ -3113,26 +3113,37 @@ bool load_lora_adapters(const Options& o, const strata::core::ModelGeometry& g, 
                     return false;
                 }
                 const bool qsa = strata::core::is_qsa_layer(g, l);
+                const std::string w = which;
                 const std::string want = qsa ? "attn_output" : "ssm_out";
-                if (want != which) {
+                // the QSA layers' q / k / v projections read the mixer's output (n_embd); q's rows are the q|gate pairs
+                LoraTarget target = LoraTarget::kMixerOut;
+                int64_t n_in = qsa ? g.n_head * g.head_dim : g.ssm_value_dim, n_out = N;
+                if (qsa && w == "attn_q") {
+                    target = LoraTarget::kAttnQ;
+                    n_in = N;
+                    n_out = g.n_head * 2 * g.head_dim;
+                } else if (qsa && (w == "attn_k" || w == "attn_v")) {
+                    target = w == "attn_k" ? LoraTarget::kAttnK : LoraTarget::kAttnV;
+                    n_in = N;
+                    n_out = g.n_head_kv * g.head_dim;
+                } else if (want != w) {
                     err = path + ": " + base + ": the engine adapts only blk." + std::to_string(l) + "." + want +
-                          ".weight and output.weight";
+                          (qsa ? ".weight, attn_q / attn_k / attn_v" : ".weight") + " and output.weight";
                     return false;
                 }
-                const int64_t n_in = qsa ? g.n_head * g.head_dim : g.ssm_value_dim;
                 // llama.cpp's shapes: lora_a ne = [n_in, r], lora_b ne = [r, n_out]
                 if (ta.shape.size() != 2 || tb.shape.size() != 2 || (int64_t) ta.shape[0] != n_in ||
-                    (int64_t) tb.shape[1] != N || ta.shape[1] != tb.shape[0] || ta.shape[1] == 0) {
+                    (int64_t) tb.shape[1] != n_out || ta.shape[1] != tb.shape[0] || ta.shape[1] == 0) {
                     err = path + ": " + base + ": lora_a must be [" + std::to_string((long long) n_in) + ", r] and lora_b [r, " +
-                          std::to_string((long long) N) + "]";
+                          std::to_string((long long) n_out) + "]";
                     return false;
                 }
                 const int64_t r = (int64_t) ta.shape[1];
                 std::vector<float> a, b;
                 if (!f32_of(f, ta, a) || !f32_of(f, tb, b)) { err = path + ": " + err; return false; }
                 const float s = (float) (alpha != 0.0 ? scale * alpha / (double) r : scale);
-                strata::kernels::LoraLayerHost& h = layers[slot_of(LoraTarget::kMixerOut, l)];
-                if (!h.stack(n_in, N, r, s, a, b)) {
+                strata::kernels::LoraLayerHost& h = layers[slot_of(target, l)];
+                if (!h.stack(n_in, n_out, r, s, a, b)) {
                     err = base + ": the summed rank is above " + std::to_string((long long) strata::kernels::kLoraMaxRank);
                     return false;
                 }
@@ -3143,7 +3154,9 @@ bool load_lora_adapters(const Options& o, const strata::core::ModelGeometry& g, 
         }
     }
     int covered = 0;
-    for (int64_t l = 0; l < L; ++l) covered += layers[slot_of(LoraTarget::kMixerOut, l)].rank > 0;
+    for (int64_t l = 0; l < L; ++l)
+        covered += layers[slot_of(LoraTarget::kMixerOut, l)].rank > 0 || layers[slot_of(LoraTarget::kAttnQ, l)].rank > 0 ||
+                   layers[slot_of(LoraTarget::kAttnK, l)].rank > 0 || layers[slot_of(LoraTarget::kAttnV, l)].rank > 0;
     const bool head = layers[slot_of(LoraTarget::kHead, 0)].rank > 0;
     {
         strata::core::SessionIdentityBuilder b(0x4c4f5241ull);   // "LORA"
