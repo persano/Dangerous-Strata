@@ -482,6 +482,39 @@ alesha-v3 fails `T3_key_order_cache` in every run, plus `T5_xml_in_string_arg`, 
 and the strict-format tasks in some. Two passes are faster but lose four tasks; three passes are slower and still lose
 two or three. The Strata Loop adapter stays.
 
+### 14c. Upstream 0.1.77, #8804 and #8778 (2026-12-08)
+
+I merged upstream `0.1.77` (app `0.2.29`, 79 commits, mostly the Qwen4 DFlash2 path) into the stack, then merged
+nentor's `#8778` (seven opt-in sm_86 kernel switches, bit-exact) on top. The two conflicts were small: in
+`native_mmvq.cu` I kept both the fork's `STRATA_Q8_HOIST` hook and the PR's `STRATA_Q8_V70` hook, and I regenerated
+`docs/SETTINGS.md`. I also restored 16 fork entries in the settings register that the `0.1.77` merge had dropped.
+
+A/B on the shipped Turbo config, only the engine folder and the switches changed, two rounds per arm, decode median
+tok/s, cold prefill tok/s, code-edit tok/s:
+
+| Arm | Decode | Cold prefill | Code-edit |
+| :--- | ---: | ---: | ---: |
+| Previous build (`0.1.76` stack) | 280.8 / 281.7 | 4,397 | 881 |
+| `0.1.77` | 281.9 / 280.9 | 4,410 | 881 |
+| `0.1.77` + `#8804` switches | 277.8 / 278.8 | 4,553 | 887 |
+| `0.1.77` + `#8778`, switches off | 281.6 / 282.4 | 4,425 | 885 |
+| **`0.1.77` + `#8778` switches on** | **289.1 / 289.6** | **4,498** | **884** |
+| `0.1.77` + `#8778` + `#8804` | 284.5 / 286.3 | 4,534 | 887 |
+
+`0.1.77` alone is flat. `#8778` with `STRATA_Q8_V70`, `STRATA_MMVQ_IL_86Q`, `STRATA_ATTN_PF`, `STRATA_MOE_SH9`,
+`STRATA_HC_Q8_UP32` and `STRATA_UC_SWZ` gives +2.8% decode and +2.3% cold prefill on `UD-IQ3_XXS` (the PR measured
++8.6% on `UD-IQ4_XS`, where the shared-expert fusion applies fully). `#8804`'s three prefill switches lift cold prefill
+by 3.5% but cost about 1.2% decode on both builds, so I leave them off. I skipped `STRATA_I8_MMA` (it only acts on
+`Q4_K` experts). The six switches include `STRATA_MOE_SH9=1`, which I had shipped off since §2 because it cost about 3%
+decode on `UD-IQ3_XXS`. `#8778` reworks that kernel, and it now wins: with the other five switches on, `SH9=1` against
+`SH9=0` gave 289.3 against 287.9 and 273.0 against 269.0 decode in two rounds (the second round ran with another app on
+the GPU). So I ship `SH9=1` with this build. 16-task eval with the new engine: Turbo 16/16 (267.1 avg tok/s), Gaming-Loop 15/16 (154.2 avg
+tok/s; the miss, `I4_algo_exec`, also failed one of the two earlier runs on the old engine). All Qwen4 configs now
+set the six switches.
+
+Flash-Next on `0.1.77` (with `STRATA_SPEC_FIXED=1`): decode 101.9 / 102.2 against 86.7 / 101.4 (the first previous-
+build run was cold), code-edit 154.5-158.3 against 146.8-157.0. Flat to slightly better, so Flash-Next moves too.
+
 ## Final quality check (shipped configs, 16-task eval, greedy)
 
 | Profile | Tool | Reasoning | Total | Avg decode | 4.5K needle prefill | Turn-2 tool TTFT |
@@ -501,7 +534,7 @@ two or three. The Strata Loop adapter stays.
 
 ## Ideas for upstream
 
-1. Ship `STRATA_MOE_SH9` gated by expert type, not globally: it helps GSQ `IQ2_*`, hurts Unsloth i-quants.
+1. Ship `STRATA_MOE_SH9` gated by expert type, not globally: it helps GSQ `IQ2_*`, and before `#8778` it hurt Unsloth i-quants.
 2. When `STRATA_WINDOW_MAX_T > 16` on MSVC, set `/STACK:16777216` in `strata_gpu_engine.cmake`. Main refuses widths
    over 16, so this only matters for #8341's 32 / 64-row build; I posted it there
    ([comment](https://github.com/Niko1221/Strata/pull/8341#issuecomment-7472081065)) instead of opening a PR against main.
