@@ -451,6 +451,22 @@ slots, same RAM copy, same VRAM and same draft acceptance. 7 of the 14 `0.1.76` 
 around midnight, so I cannot rule out something outside the engine. `bin\main` stays on the pre-`0.1.76` build, and
 I am not porting `91d031dbd` on top of `0.1.76` until I can make the slow mode show up on purpose.
 
+### 14b. Community Loop adapter on Gaming (2026-12-08)
+
+I tried the alesha-v3 Loop adapter (`ckpt_best_alesha_v3.safetensors`, format `alesha-v3`, which the engine loads
+through its `core_steps.*.mixer` path) in place of the Strata Loop adapter on the Gaming-Loop config. I ran the 16-task
+eval twice per arm, in alternating order, on an idle PC:
+
+| Adapter | Passes | Total | Avg decode | 4.5K needle prefill | Leaked XML |
+| :--- | :---: | :---: | ---: | ---: | ---: |
+| Strata Loop (shipped) | 2 | **16/16, 15/16** | 147.0 / 150.8 | 2,482 / 2,478 | 0 / 0 |
+| alesha-v3 | 2 | 12/16, 12/16 | 173.3 / 155.8 | 2,590 / 2,607 | 0 / 2 |
+| alesha-v3 | 3 | 14/16, 13/16 | 132.0 / 132.8 | 2,026 / 2,038 | 0 / 1 |
+
+alesha-v3 fails `T3_key_order_cache` in every run, plus `T5_xml_in_string_arg`, `I4_algo_exec`, `I1_logic_knights`
+and the strict-format tasks in some. Two passes are faster but lose four tasks; three passes are slower and still lose
+two or three. The Strata Loop adapter stays.
+
 ## Final quality check (shipped configs, 16-task eval, greedy)
 
 | Profile | Tool | Reasoning | Total | Avg decode | 4.5K needle prefill | Turn-2 tool TTFT |
