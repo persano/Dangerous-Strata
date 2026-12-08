@@ -195,6 +195,27 @@ The table above used a different 3.8K prompt (ending "Code only.", where DFlash2
 
 Gaming (`:8084`) on the shipped build: `193–194 tok/s` decode, `725–730 tok/s` code-edit, `2,975–2,980 tok/s` cold prefill with the 9 GB reserve (`16.1 GB` VRAM); with the old 15 GB reserve it was `118.3–119.3`, `304–313` and `2,585 tok/s`.
 
+### Runtime LoRA Adapters (`--lora`, 2026-12-08)
+`--lora FILE` / `--lora-scaled FILE:SCALE` load a llama.cpp-format LoRA GGUF at start-up and apply it at run time on
+`attn_q`, `attn_k`, `attn_v`, `attn_output` and the output head, in prefill, decode, verify, DFlash2 and Loop. The base
+weights stay untouched. `tools/peft_lora_to_gguf.py` converts a PEFT adapter (`q/k/v/o_proj`, `lm_head`). Based on
+[#3267](https://github.com/Niko1221/Strata/pull/3267) (agrogov) and rik150188's `lora-qwen4` branch; I added the q/k/v
+targets, the converter and the serve passthrough. Same harness for every arm (three prompts: short, short, 3.8K code;
+median decode), drafting as in each config. The prompt set differs from the throughput table above, so compare within
+this table only:
+
+| Config | Before (current engine) | LoRA engine, no `--lora` | LoRA engine, adapter at scale 0 | Adapter on |
+| :--- | :---: | :---: | :---: | :---: |
+| Turbo | `289.1 tok/s` | `289.2 tok/s` | `282.4 tok/s` (`287.4` without, same run), output byte-identical | `301.7 tok/s` |
+| Full (Loop) | `191.5 tok/s` | `192.3 tok/s` | — | `183.1 tok/s` |
+| Gaming (Loop) | `197.1 / 197.3 tok/s` | `197.6 / 197.1 tok/s`, output byte-identical | — | `189.1 / 187.2 tok/s` |
+
+Without `--lora` the engine produces the same tokens at the same speed. Loading the adapter costs 26 MiB of VRAM and
+about 2% decode; with it on, the drafter acceptance changes with the text, so that column is not a pure speed figure.
+16-task eval with the test adapter: Turbo 15/16 → 16/16, Gaming 16/16 → 16/16, Full 15/16 → 16/16, average decode
+-3% to -6%, no JSON errors or leaked XML. Runtime LoRA matches an offline-merged copy of the weights (top-1 agreement
+1.000, logit distance 3-11x below the base-vs-merged distance on every projection).
+
 ### 16-Task Auto-Graded Tool-Calling & Intelligence Eval (Greedy `temp=0.0`)
 8 tool-calling tasks (single, 3x parallel, key-order prefix cache, nested JSON arrays, XML in strings, no-tool trap, tight budget, 2-turn synthesis) + 8 intelligence/coding tasks (Knights & Knaves logic, modular math, executed Python bugfix, executed `merge_intervals`, SQL `DENSE_RANK`, strict JSON, 4.5K dual-needle haystack, strict format constraint). `0` JSON parse errors and `0` leaked XML across all rows:
 

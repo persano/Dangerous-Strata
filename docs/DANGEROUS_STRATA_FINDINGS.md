@@ -522,6 +522,40 @@ set the six switches.
 Flash-Next on `0.1.77` (with `STRATA_SPEC_FIXED=1`): decode 101.9 / 102.2 against 86.7 / 101.4 (the first previous-
 build run was cold), code-edit 154.5-158.3 against 146.8-157.0. Flat to slightly better, so Flash-Next moves too.
 
+### 14d. Runtime LoRA adapters (2026-12-08)
+
+I merged rik150188's `lora-qwen4` branch (upstream PR #3267 by agrogov plus agrogov/Strata#4: LoRA on the mixer output
+projections, the output head and the MTP draft head) and added `attn_q` / `attn_k` / `attn_v` on the QSA layers, a
+PEFT-to-GGUF converter (`tools/peft_lora_to_gguf.py`) and the serve passthrough for `--lora` / `--lora-scaled`. The
+same three commits went upstream as rik150188/Strata#1. My test adapter is a PEFT r=32 adapter on the QSA layers'
+`q/k/v/o_proj`; no config loads it.
+
+Checks, all on the shipped launcher configs unless noted:
+
+- Runtime vs an offline-merged copy (`W + s B A`, requantized to Q8_0), next-token logits over 40 prompts, scale
+  raised so the effect clears the requantization noise: KL(runtime, merged) q 0.014, k 0.027, v 0.061, o 0.0045, all
+  0.0066, against KL(base, merged) 0.064, 0.134, 0.187, 0.049, 0.073. Top-1 agreement 1.000 everywhere.
+- Without `--lora`: byte-identical text and logits, same speed. With the adapter at scale 0: byte-identical with
+  DFlash2, with drafting off, and with Loop when every expert is VRAM-resident. On a tighter VRAM split the adapter's
+  26 MiB moves the expert cache by a few slots, and that alone can move a token.
+- On rik's branch (older base, drafting off) scale 0 first changed one late word. The first 175 verify windows'
+  logits were bit-identical; then the draft policy picked a 2-row window where the no-adapter run picked 1 row. The
+  policy learns window sizes from measured round times, so extra kernel time can change the window shape and with it
+  the sums. With `STRATA_SPEC_FIXED=1` the outputs were byte-identical in two rounds.
+- Speed, same harness (three prompts, median decode; not comparable with the throughput table):
+
+| Config | Current engine | LoRA engine, no `--lora` | Adapter at scale 0 | Adapter on |
+| :--- | ---: | ---: | ---: | ---: |
+| Turbo | 289.1 | 289.2 | 282.4 (287.4 without, same run) | 301.7 |
+| Full (Loop) | 191.5 | 192.3 | — | 183.1 |
+| Gaming (Loop) | 197.1 / 197.3 | 197.6 / 197.1 | — | 189.1 / 187.2 |
+
+- 16-task eval without / with the adapter: Turbo 15/16 → 16/16 (183 → 172 avg tok/s), Full 15/16 → 16/16 (104.1 →
+  100.2), Gaming 16/16 → 16/16 (70.3 → 67.3). No JSON errors or leaked XML.
+
+So without `--lora` nothing changes, and an adapter costs 26 MiB of VRAM, about 2% decode when loaded and 4-5% on the Loop configs when on (Turbo ran faster with it on, from drafter acceptance).
+A Loop adapter and a regular LoRA stack: Loop's own per-pass deltas use `--loop-adapter`, and `--lora` adds on top.
+
 ## Final quality check (shipped configs, 16-task eval, greedy)
 
 | Profile | Tool | Reasoning | Total | Avg decode | 4.5K needle prefill | Turn-2 tool TTFT |
