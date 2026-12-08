@@ -506,7 +506,12 @@ tok/s, cold prefill tok/s, code-edit tok/s:
 `0.1.77` alone is flat. `#8778` with `STRATA_Q8_V70`, `STRATA_MMVQ_IL_86Q`, `STRATA_ATTN_PF`, `STRATA_MOE_SH9`,
 `STRATA_HC_Q8_UP32` and `STRATA_UC_SWZ` gives +2.8% decode and +2.3% cold prefill on `UD-IQ3_XXS` (the PR measured
 +8.6% on `UD-IQ4_XS`, where the shared-expert fusion applies fully). `#8804`'s three prefill switches lift cold prefill
-by 3.5% but cost about 1.2% decode on both builds, so I leave them off. I skipped `STRATA_I8_MMA` (it only acts on
+by 3.5% but cost about 1.2% decode on both builds, so I leave them off. I also ran them one at a time on the shipped
+Turbo build, two rounds each (decode / cold prefill; the PC was in a video call, so the noise is higher): base
+283.2 / 4,419 and 287.5 / 4,417; `PF_HC_REGION` 283.5 / 4,340 and 281.5 / 4,490; `PF_FUSE_COMBINE_WRITE` 273.4 / 4,092
+and 282.4 / 4,101; `PF_FUSE_INJECT` 282.2 / 4,138 and 279.3 / 4,496; both fuse switches 280.3 / 4,567 and 280.0 / 4,574.
+Only the two fuse switches together lift prefill reliably (+3.4%), and they still cost about 1.7% decode. No subset
+keeps the prefill gain without the decode loss, so all three stay off. I skipped `STRATA_I8_MMA` (it only acts on
 `Q4_K` experts). The six switches include `STRATA_MOE_SH9=1`, which I had shipped off since §2 because it cost about 3%
 decode on `UD-IQ3_XXS`. `#8778` reworks that kernel, and it now wins: with the other five switches on, `SH9=1` against
 `SH9=0` gave 289.3 against 287.9 and 273.0 against 269.0 decode in two rounds (the second round ran with another app on
