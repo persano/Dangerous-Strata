@@ -71,7 +71,7 @@ pre-Wave-A one — fails I2 at 512 output tokens and passes at 1024: the model's
 but it runs out of budget before printing `ANSWER:`. The answer sits right at the 512-token edge, so some runs
 (mostly Gaming) just fit and others just miss. Not a correctness regression.
 
-### 6. GSQ-RCO `IQ1_M` experts: faster on Turbo, worse quality, much slower on Gaming — rejected
+### 6. GSQ-RCO `IQ3_XXS` (ISTA-DASLab, 15.5 GB): faster on Turbo, worse quality, much slower on Gaming — rejected
 
 | | `UD-IQ3_XXS` | GSQ-RCO | GSQ-RCO + Q8_0 n-gram table |
 | :--- | ---: | ---: | ---: |
