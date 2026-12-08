@@ -376,13 +376,34 @@ kernels `vhead_q6k16`, `route_plan16` and `i8t_ampere` are also not on the new b
 
 I adopted the `0.1.76` stack anyway: quality is equal and every real-use number is up except this one.
 
+### 14a. Gaming VRAM reserve and Flash-Next on 0.1.76 (2026-12-07)
+
+Gaming kept 15 GB of VRAM free (`--vram-reserve-mib 15360`), which left only 3.3 GiB for experts (70-83% hit rate in
+real agentic use). 8 GB free is enough for the games I play, so I measured smaller reserves on the same harness,
+base/test/base/test:
+
+| Reserve | Decode | Code-edit | Cold prefill | VRAM used | Free |
+| :--- | ---: | ---: | ---: | ---: | ---: |
+| 15 GB (`15360`) | 120.8 / 121.2 | 302 / 304 | 2,535 / 2,439 | 9,986 MiB | 14.3 GiB |
+| 8 GB (`8192`) | 194.8 / 195.0 | 758 / 743 | 2,972 / 2,986 | 17,142 MiB | 7.3 GiB |
+| **9 GB (`9216`, shipped)** | **193.1 / 194.1** | **725 / 730** | **2,975 / 2,980** | 16,130 MiB | **8.2 GiB** |
+
+`8192` leaves only 7.3 GiB free once the desktop takes its share, so I ship `9216`: +60% decode, +140% code-edit and
++18% cold prefill against `15360`, for 6 GB more VRAM. 16-task eval on the shipped config: 16/16, avg decode 156.0 tok/s,
+4.5K needle prefill 2,527 tok/s.
+
+Flash-Next (`main` target) rebuilt on `0.1.76` is slower: decode 102.6/101.2 -> 95.6/93.5 tok/s (-7%), code-edit -6%,
+cold prefill unchanged. `STRATA_KV_SHORT_FAST`, which I did not carry to `0.1.76`, is not the cause: on the old build it
+measures 105.0/104.4 on vs 104.6/104.8 off. So `bin\main` stays on the pre-`0.1.76` build; the cause is somewhere in
+upstream's `0.1.74 -> 0.1.76` changes and is not found yet.
+
 ## Final quality check (shipped configs, 16-task eval, greedy)
 
 | Profile | Tool | Reasoning | Total | Avg decode | 4.5K needle prefill | Turn-2 tool TTFT |
 | :--- | :---: | :---: | :---: | ---: | ---: | ---: |
 | Qwen4 Full (`:8085`, Loop on) | 8/8 | 8/8 | **16/16** | 166.4 | 2,526 | 0.210 s |
 | Qwen4 Turbo (`:8085`, Loop off) | 8/8 | 8/8 | **16/16** | 242.2 | 3,565 | 0.161 s |
-| Qwen4 Gaming (`:8084`, Loop on) | 8/8 | 8/8 | **16/16** | 90.7 | 2,118 | 0.273 s |
+| Qwen4 Gaming (`:8084`, Loop on, 9 GB reserve) | 8/8 | 8/8 | **16/16** | 156.0 | 2,527 | 0.218 s |
 | Flash-Next `IQ1_M` (`:8080`) | 8/8 | 7/8 | 15/16 | 90.3 | 1,985 | 0.361 s |
 
 0 JSON errors and 0 leaked XML in every row. Flash-Next misses the strict format task, same as before this work.

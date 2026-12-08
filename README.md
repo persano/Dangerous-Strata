@@ -30,6 +30,7 @@ Stock Strata is already fast, but on VRAM-constrained and single-GPU RTX 3090 (`
 - **Wave A+B (alesha-pro ports + 64-row windows + tuning flags), measured A/B against the previous binary on the same harness:** code-edit decode **+30%** (`~550 -> ~714 tok/s`, Turbo), plain decode **+3-5%**, cold prefill **+1-7%**, about **250 MiB more VRAM** (the 64-row verify buffers), still **`16/16`** on Full, Turbo and Gaming. Every test, including the ideas I rejected, is in **[docs/DANGEROUS_STRATA_FINDINGS.md](docs/DANGEROUS_STRATA_FINDINGS.md)**.
 
 - **Rebased onto upstream `0.1.76` (2026-12-07):** the maintainer closed `#8341` because upstream `#8211` (engine `0.1.76`) covers it, so I rebuilt the stack on `0.1.76`. Measured against the previous `bleeding-edge` binary on the same harness (Turbo, `UD-IQ3_XXS`): code-edit decode **+22%** (`~700 -> ~852 tok/s`), cold prefill **+4.6%**, decode in the 16-task eval **+5.3%** (`239.7 -> 252.3 tok/s`) with the same **`16/16`**, Gaming plain decode up (`~116 -> ~128-130 tok/s`, noisy). Turbo plain decode first came out **-2%** (`281 -> 275 tok/s`); porting `#8517`'s IQ3 SWAR sign negation on top brought it back to `~286 tok/s` and the 16-task eval to `260.9 tok/s` (findings §14). The upstream drafter now defaults to causal attention on `q4_lite`, which I measured at -4.7%, so my configs set `STRATA_DF2_ATTN_MODE=noncausal`.
+- **Gaming reserve cut from 15 GB to 9 GB (2026-12-07):** Gaming now keeps about 8.2 GiB of VRAM free instead of 14.3 GiB, so far more experts sit on the GPU: decode **+60%** (`121 -> 194 tok/s`), code-edit **+140%** (`~303 -> ~728 tok/s`), cold prefill **+18%**, still **`16/16`**. Flash-Next stays on the pre-`0.1.76` build, which is 7% faster (findings §14a).
 
 *(Note: **Both** Loop ON and Loop OFF Qwen4 profiles use **DFlash2 + Knapsack + HC/KV + CUDA 13.5** — you do **not** lose DFlash2 by keeping Loop ON. Loop + MTP is also unlocked via `allow_loop_mtp` / `STRATA_LOOP_MTP=1`, though Loop + DFlash2 beat Loop + MTP by `+33.5%` while using `208 MiB` less VRAM.)*
 
@@ -155,7 +156,7 @@ Cherry-picked from [@alesha-pro](https://github.com/alesha-pro)'s `sm_86` fork. 
 | `reasoning_loop_recovery` (server config) | Upstream | Off | `stop` or `recover` when the thinking repeats itself (checked every 512 tokens) |
 
 ### Exact Flags Active on My RTX 3090 Setup
-- **Qwen4 Gaming (`:8084`, 64K, 15 GB reserve, Loop ON + DFlash2 + Knapsack):**
+- **Qwen4 Gaming (`:8084`, 64K, 9 GB reserve, Loop ON + DFlash2 + Knapsack):**
   - **ON:** `STRATA_DF2_HEAD=native`, `STRATA_TOOL_ORDER=1`, `STRATA_HC_BF16TC=1`, `STRATA_CPU_GOVERNOR=1`, Knapsack profile (`expert-profile-q4-knapsack-loop.bin`), `--draft-tap block-input --spec 7 --draft-conf 0.5`, plus Wave A tuning: `STRATA_DF2_ATTN_MODE=noncausal`, `STRATA_MOE_SH9=0`, `STRATA_GDN_SPLIT=16`, `--lookup-max-t 64`.
 - **Qwen4 Full-VRAM (`:8085`, 256K, Loop ON + DFlash2 + Knapsack):**
   - **ON:** `STRATA_DF2_HEAD=native`, `STRATA_TOOL_ORDER=1`, `STRATA_HC_BF16TC=1`, Knapsack profile, `--draft-tap block-input --spec 7 --draft-conf 0.35`, plus Wave A tuning: `STRATA_DF2_ATTN_MODE=noncausal`, `STRATA_MOE_SH9=0`, `STRATA_GDN_SPLIT=16`, `--lookup-max-t 64`.
@@ -191,7 +192,7 @@ The table above used a different 3.8K prompt (ending "Code only.", where DFlash2
 | Wave A+B, 64-row | none | `252.7 tok/s` | `582.8 tok/s` | `3,830 tok/s` | `21.2 GB` |
 | **Wave A+B, 64-row (shipped)** | `SPEC7=1` · `SH9=0` · `GDN_SPLIT=16` · `--lookup-max-t 64` | **`282.0–285.4 tok/s`** | **`707.7–721.5 tok/s`** | **`3,822–3,887 tok/s`** | `21.4 GB` |
 
-Gaming (`:8084`, 15 GB reserve) on the shipped build: `118.3–119.3 tok/s` decode, `304–313 tok/s` code-edit, `2,585 tok/s` cold prefill.
+Gaming (`:8084`) on the shipped build: `193–194 tok/s` decode, `725–730 tok/s` code-edit, `2,975–2,980 tok/s` cold prefill with the 9 GB reserve (`16.1 GB` VRAM); with the old 15 GB reserve it was `118.3–119.3`, `304–313` and `2,585 tok/s`.
 
 ### 16-Task Auto-Graded Tool-Calling & Intelligence Eval (Greedy `temp=0.0`)
 8 tool-calling tasks (single, 3x parallel, key-order prefix cache, nested JSON arrays, XML in strings, no-tool trap, tight budget, 2-turn synthesis) + 8 intelligence/coding tasks (Knights & Knaves logic, modular math, executed Python bugfix, executed `merge_intervals`, SQL `DENSE_RANK`, strict JSON, 4.5K dual-needle haystack, strict format constraint). `0` JSON parse errors and `0` leaked XML across all rows:
