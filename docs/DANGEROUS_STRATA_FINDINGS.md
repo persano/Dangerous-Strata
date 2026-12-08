@@ -542,7 +542,8 @@ Checks, all on the shipped launcher configs unless noted:
   logits were bit-identical; then the draft policy picked a 2-row window where the no-adapter run picked 1 row. The
   policy learns window sizes from measured round times, so extra kernel time can change the window shape and with it
   the sums. With `STRATA_SPEC_FIXED=1` the outputs were byte-identical in two rounds.
-- Speed, same harness (three prompts, median decode; not comparable with the throughput table):
+- Speed, median decode of three runs of the "LRU cache with TTL expiry" 3.8K prompt (the Wave A+B prompt, not the
+  throughput table's):
 
 | Config | Current engine | LoRA engine, no `--lora` | Adapter at scale 0 | Adapter on |
 | :--- | ---: | ---: | ---: | ---: |

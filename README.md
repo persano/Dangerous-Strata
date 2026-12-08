@@ -200,9 +200,8 @@ Gaming (`:8084`) on the shipped build: `193–194 tok/s` decode, `725–730 tok/
 `attn_q`, `attn_k`, `attn_v`, `attn_output` and the output head, in prefill, decode, verify, DFlash2 and Loop. The base
 weights stay untouched. `tools/peft_lora_to_gguf.py` converts a PEFT adapter (`q/k/v/o_proj`, `lm_head`). Based on
 [#3267](https://github.com/Niko1221/Strata/pull/3267) (agrogov) and rik150188's `lora-qwen4` branch; I added the q/k/v
-targets, the converter and the serve passthrough. Same harness for every arm (three prompts: short, short, 3.8K code;
-median decode), drafting as in each config. The prompt set differs from the throughput table above, so compare within
-this table only:
+targets, the converter and the serve passthrough. Decode is the median of three runs of the "LRU cache with TTL expiry" 3.8K prompt, the same prompt as the Wave A+B
+table above (not the throughput table's prompt), drafting as in each config:
 
 | Config | Before (current engine) | LoRA engine, no `--lora` | LoRA engine, adapter at scale 0 | Adapter on |
 | :--- | :---: | :---: | :---: | :---: |
