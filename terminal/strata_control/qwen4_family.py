@@ -736,7 +736,7 @@ class _HaloIgnoredSet(frozenset):
 STRATA_DFLASH2_FLAGS = ("--draft", "--draft-model", "--draft-fallback", "--draft-tap", "--draft-conf", "--draft-cap", "--mtp-draft-vocab")
 STRATA_SERVE_FLAGS = _HaloFlagDict({"--model": 1, "--native": 1, "--ple-gguf": 1, "--max-ctx": 1, "--max-context": 1, "--device": 1, "--gpu": 1, "--chunk": 1, "--max-tokens": 1, "--eos": 1,
                       "--vision": 1, "--vision-device": 1, "--vision-max-pixels": 1,
-                      "--vram-budget": 1, "--vram-reserve": 1, "--embed-host": 1, "--mtp": 1, "--spec": 1, "--loop-adapter": 1, "--loop-passes": 1, "--loop": 1, "--loop-file": 1, "--loop-coda": 1, "--kv": 1, "--parallel": 1, "--batch": 1, "--slots": 1,
+                      "--vram-budget": 1, "--vram-reserve": 1, "--embed-host": 1, "--mtp": 1, "--spec": 1, "--loop-adapter": 1, "--lora": 1, "--lora-scaled": 1, "--loop-passes": 1, "--loop": 1, "--loop-file": 1, "--loop-coda": 1, "--kv": 1, "--parallel": 1, "--batch": 1, "--slots": 1,
                       # The engine's own drafting and prompt-lookup options. They are in
                       # strata-q4-lite's option table (verified against the 0.1.75.1 binary)
                       # but were absent here, so strata_engine_args() discarded every one of
