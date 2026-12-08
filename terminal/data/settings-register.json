@@ -129,6 +129,43 @@
    "retired_in": ""
   },
   {
+   "name": "STRATA_ADAPT_ACROSS",
+   "backends": [
+    "cuda-hip"
+   ],
+   "reads": [
+    {
+     "file": "engine/src/program/generate.cpp",
+     "line": 2452,
+     "backend": "cuda-hip",
+     "fn": "getenv"
+    }
+   ],
+   "parse": "int",
+   "default_state": null,
+   "code_default": null,
+   "engine_sets": [],
+   "engine_defaults": [],
+   "launch_files": [],
+   "launch_sets": [],
+   "launch_reads": [],
+   "doc_mentions": [
+    "docs/DETAILS.md:1283",
+    "docs/DETAILS.md:1285",
+    "docs/bench-results/2026-12-06-community-rx-6900-xt-qwen4-35b-a3b-q6k-384k/README.md:65"
+   ],
+   "first_commit": null,
+   "first_date": null,
+   "since": null,
+   "last_commit": null,
+   "last_date": null,
+   "status": "opt-in",
+   "owner": "program",
+   "note": "serve, one GPU, the arena, no --adapt-async, peer or helper GPUs or --expert-cache-per-layer, every layer's blob the same size and every slot room for it (across_slots_fit, basalt's rule): one ranking over all layers that never takes a layer's last resident (basalt rank_swaps(across)); off while the session tries the asynchronous tier; adapt_rank.hpp, adapt_rank_test; not measured yet (2026-12-06)",
+   "retire_after": "",
+   "retired_in": ""
+  },
+  {
    "name": "STRATA_ADAPT_ALL_ON_GPUS",
    "backends": [
     "sycl"
@@ -954,6 +991,185 @@
    "retired_in": ""
   },
   {
+   "name": "STRATA_ADAPT_SATBOOST",
+   "backends": [
+    "cuda-hip"
+   ],
+   "reads": [
+    {
+     "file": "engine/src/program/generate.cpp",
+     "line": 2458,
+     "backend": "cuda-hip",
+     "fn": "getenv"
+    }
+   ],
+   "parse": "int",
+   "default_state": null,
+   "code_default": null,
+   "engine_sets": [],
+   "engine_defaults": [],
+   "launch_files": [],
+   "launch_sets": [],
+   "launch_reads": [],
+   "doc_mentions": [
+    "docs/DETAILS.md:1286",
+    "docs/bench-results/2026-12-06-community-rx-6900-xt-qwen4-35b-a3b-q6k-384k/README.md:65"
+   ],
+   "first_commit": null,
+   "first_date": null,
+   "since": null,
+   "last_commit": null,
+   "last_date": null,
+   "status": "opt-in",
+   "owner": "program",
+   "note": "serve, no --adapt-async: after a round whose ranking had 2x --adapt-swaps swaps or more, the next takes up to 4x (at most 1024 and, in the resident RAM mode, the exchange buffers; never below --adapt-swaps; basalt kSatBoost); off while the session tries the asynchronous tier; adapt_rank.hpp, adapt_rank_test; not measured yet (2026-12-06)",
+   "retire_after": "",
+   "retired_in": ""
+  },
+  {
+   "name": "STRATA_ADAPT_SEED",
+   "backends": [
+    "cuda-hip"
+   ],
+   "reads": [
+    {
+     "file": "engine/src/program/generate.cpp",
+     "line": 2446,
+     "backend": "cuda-hip",
+     "fn": "getenv"
+    }
+   ],
+   "parse": "int",
+   "default_state": null,
+   "code_default": null,
+   "engine_sets": [],
+   "engine_defaults": [],
+   "launch_files": [],
+   "launch_sets": [],
+   "launch_reads": [],
+   "doc_mentions": [
+    "docs/DETAILS.md:1284",
+    "docs/bench-results/2026-12-06-community-rx-6900-xt-qwen4-35b-a3b-q6k-384k/README.md:65",
+    "docs/bench-results/2026-12-06-community-rx-6900-xt-qwen4-35b-a3b-q6k-384k/README.md:154",
+    "docs/bench-results/2026-12-06-community-rx-6900-xt-qwen4-35b-a3b-q6k-384k/README.md:163"
+   ],
+   "first_commit": null,
+   "first_date": null,
+   "since": null,
+   "last_commit": null,
+   "last_date": null,
+   "status": "opt-in",
+   "owner": "program",
+   "note": "serve, one GPU, serial windows, the adaptive tier on, no --adapt-async: the routing of the prompt's batched pieces (not the windows' pieces, not a reused prefix) seeds the tier's counts (basalt seed_usage_from_prompt) and one round's swaps are queued before the first window (with STRATA_ADAPT_NOWAIT=1 or STRATA_ADAPT_LAG > 1 a later window may be the first to use them), not for a stopped request; the host-grouping prompt paths hand on the ids they download, the GPU-grouping one reads them back (a sync per layer and chunk); off while the session tries the asynchronous tier; adapt_rank.hpp, adapt_rank_test; not measured yet (2026-12-06)",
+   "retire_after": "",
+   "retired_in": ""
+  },
+  {
+   "name": "STRATA_ADAPT_SEED_KEEP",
+   "backends": [
+    "cuda-hip"
+   ],
+   "reads": [
+    {
+     "file": "engine/src/program/generate.cpp",
+     "line": 16214,
+     "backend": "cuda-hip",
+     "fn": "getenv"
+    }
+   ],
+   "parse": "float",
+   "default_state": null,
+   "code_default": null,
+   "engine_sets": [],
+   "engine_defaults": [],
+   "launch_files": [],
+   "launch_sets": [],
+   "launch_reads": [],
+   "doc_mentions": [
+    "docs/DETAILS.md:1284"
+   ],
+   "first_commit": null,
+   "first_date": null,
+   "since": null,
+   "last_commit": null,
+   "last_date": null,
+   "status": "opt-in",
+   "owner": "program",
+   "note": "STRATA_ADAPT_SEED: what is left of each earlier count (default 0.3, 0..1; read whole by strict::strtod, else the default; adapt_seed_valid); not measured yet (2026-12-06)",
+   "retire_after": "",
+   "retired_in": ""
+  },
+  {
+   "name": "STRATA_ADAPT_SEED_TOKENS",
+   "backends": [
+    "cuda-hip"
+   ],
+   "reads": [
+    {
+     "file": "engine/src/program/generate.cpp",
+     "line": 16213,
+     "backend": "cuda-hip",
+     "fn": "getenv"
+    }
+   ],
+   "parse": "float",
+   "default_state": null,
+   "code_default": null,
+   "engine_sets": [],
+   "engine_defaults": [],
+   "launch_files": [],
+   "launch_sets": [],
+   "launch_reads": [],
+   "doc_mentions": [
+    "docs/DETAILS.md:1284"
+   ],
+   "first_commit": null,
+   "first_date": null,
+   "since": null,
+   "last_commit": null,
+   "last_date": null,
+   "status": "opt-in",
+   "owner": "program",
+   "note": "STRATA_ADAPT_SEED: the prompt counts as this many decode tokens of routing (default 64, > 0 and <= 1e6; read whole by strict::strtod, else the default; adapt_seed_valid); not measured yet (2026-12-06)",
+   "retire_after": "",
+   "retired_in": ""
+  },
+  {
+   "name": "STRATA_ADAPT_SEED_TOP",
+   "backends": [
+    "cuda-hip"
+   ],
+   "reads": [
+    {
+     "file": "engine/src/program/generate.cpp",
+     "line": 16215,
+     "backend": "cuda-hip",
+     "fn": "getenv"
+    }
+   ],
+   "parse": "int",
+   "default_state": null,
+   "code_default": null,
+   "engine_sets": [],
+   "engine_defaults": [],
+   "launch_files": [],
+   "launch_sets": [],
+   "launch_reads": [],
+   "doc_mentions": [
+    "docs/DETAILS.md:1284"
+   ],
+   "first_commit": null,
+   "first_date": null,
+   "since": null,
+   "last_commit": null,
+   "last_date": null,
+   "status": "opt-in",
+   "owner": "program",
+   "note": "STRATA_ADAPT_SEED: the experts not in VRAM that are seeded, over all layers together, most prompt entries first (default 32, >= 0; read whole by strict::strtoll, else the default; adapt_seed_valid); not measured yet (2026-12-06)",
+   "retire_after": "",
+   "retired_in": ""
+  },
+  {
    "name": "STRATA_ADAPT_SIGNAL",
    "backends": [
     "cuda-hip"
@@ -1065,6 +1281,34 @@
    "status": "opt-in",
    "owner": "core",
    "note": "[auto] documented for users (docs/AMD_HIP.md:687), 2 more",
+   "retire_after": "",
+   "retired_in": ""
+  },
+  {
+   "name": "STRATA_ANSWER_TEMP",
+   "backends": [
+    "cuda-hip"
+   ],
+   "reads": [
+    {
+     "file": "engine/src/program/generate.cpp",
+     "line": 23166,
+     "backend": "cuda-hip",
+     "fn": "getenv"
+    }
+   ],
+   "parse": "float",
+   "default_state": null,
+   "code_default": "0.0",
+   "engine_sets": [],
+   "engine_defaults": [],
+   "launch_files": [],
+   "launch_sets": [],
+   "launch_reads": [],
+   "doc_mentions": [],
+   "status": "",
+   "owner": "",
+   "note": "",
    "retire_after": "",
    "retired_in": ""
   },
@@ -5262,6 +5506,34 @@
    "last_commit": "f1d145ecd6",
    "last_date": "2026-11-19",
    "status": "research",
+   "owner": "",
+   "note": "",
+   "retire_after": "",
+   "retired_in": ""
+  },
+  {
+   "name": "STRATA_CPU_GOVERNOR",
+   "backends": [
+    "cpu"
+   ],
+   "reads": [
+    {
+     "file": "engine/src/kernels/cpu/pool.cpp",
+     "line": 870,
+     "backend": "cpu",
+     "fn": "getenv"
+    }
+   ],
+   "parse": "flag",
+   "default_state": null,
+   "code_default": null,
+   "engine_sets": [],
+   "engine_defaults": [],
+   "launch_files": [],
+   "launch_sets": [],
+   "launch_reads": [],
+   "doc_mentions": [],
+   "status": "",
    "owner": "",
    "note": "",
    "retire_after": "",
@@ -16629,6 +16901,34 @@
    "status": "default",
    "owner": "prefill",
    "note": "[auto] on by default for some GPU architectures only (gfx1151 src/core/arch_defaults.cpp:74=1); opt-in elsewhere; the variable overrides it",
+   "retire_after": "",
+   "retired_in": ""
+  },
+  {
+   "name": "STRATA_HC_BF16TC",
+   "backends": [
+    "cuda-hip"
+   ],
+   "reads": [
+    {
+     "file": "engine/src/kernels/cuda/fused_gr.cu",
+     "line": 5428,
+     "backend": "cuda-hip",
+     "fn": "getenv"
+    }
+   ],
+   "parse": "int",
+   "default_state": null,
+   "code_default": null,
+   "engine_sets": [],
+   "engine_defaults": [],
+   "launch_files": [],
+   "launch_sets": [],
+   "launch_reads": [],
+   "doc_mentions": [],
+   "status": "",
+   "owner": "",
+   "note": "",
    "retire_after": "",
    "retired_in": ""
   },
@@ -41324,6 +41624,36 @@
    "retired_in": ""
   },
   {
+   "name": "STRATA_LOOP_VHEAD_ORDER",
+   "backends": [
+    "cuda-hip"
+   ],
+   "reads": [
+    {
+     "file": "engine/src/kernels/cuda/loop_adapter.cu",
+     "line": 826,
+     "backend": "cuda-hip",
+     "fn": "getenv"
+    }
+   ],
+   "parse": "flag",
+   "default_state": null,
+   "code_default": null,
+   "engine_sets": [],
+   "engine_defaults": [],
+   "launch_files": [],
+   "launch_sets": [],
+   "launch_reads": [],
+   "doc_mentions": [
+    "docs/LOOPED_ADAPTER.md:70"
+   ],
+   "status": "",
+   "owner": "",
+   "note": "",
+   "retire_after": "",
+   "retired_in": ""
+  },
+  {
    "name": "STRATA_MANIFEST",
    "backends": [
     "cuda-hip"
@@ -45156,6 +45486,34 @@
    "status": "default",
    "owner": "kernels/cuda",
    "note": "[auto] on unless set to 0 (src/kernels/cuda/native_mmvq.cu:3881)",
+   "retire_after": "",
+   "retired_in": ""
+  },
+  {
+   "name": "STRATA_MMVQ_IL_861",
+   "backends": [
+    "cuda-hip"
+   ],
+   "reads": [
+    {
+     "file": "engine/src/kernels/cuda/native_mmvq.cu",
+     "line": 4385,
+     "backend": "cuda-hip",
+     "fn": "il_env_on"
+    }
+   ],
+   "parse": "flag",
+   "default_state": "on",
+   "code_default": null,
+   "engine_sets": [],
+   "engine_defaults": [],
+   "launch_files": [],
+   "launch_sets": [],
+   "launch_reads": [],
+   "doc_mentions": [],
+   "status": "",
+   "owner": "",
+   "note": "",
    "retire_after": "",
    "retired_in": ""
   },
@@ -59313,6 +59671,49 @@
    "retired_in": ""
   },
   {
+   "name": "STRATA_PROFILE_KNAPSACK",
+   "backends": [
+    "cuda-hip",
+    "sycl"
+   ],
+   "reads": [
+    {
+     "file": "engine/src/core/expert_cache.cpp",
+     "line": 265,
+     "backend": "cuda-hip",
+     "fn": "getenv"
+    },
+    {
+     "file": "engine/sycl/src/core/expert_cache.cpp",
+     "line": 302,
+     "backend": "sycl",
+     "fn": "getenv"
+    }
+   ],
+   "parse": "flag",
+   "default_state": "on",
+   "code_default": null,
+   "engine_sets": [],
+   "engine_defaults": [],
+   "launch_files": [],
+   "launch_sets": [],
+   "launch_reads": [],
+   "doc_mentions": [
+    "docs/EXPERT_RESIDENCY.md:18",
+    "docs/EXPERT_RESIDENCY.md:84"
+   ],
+   "first_commit": "",
+   "first_date": "",
+   "since": "v0.2.28",
+   "last_commit": "",
+   "last_date": "",
+   "status": "default",
+   "owner": "core",
+   "note": "On by default for heterogeneous mixed-quantization MoE models: rank_learned_profile scores experts by heat / layer_bytes[layer] (hits per byte) so --expert-profile-save packs maximum decode hits per MiB of VRAM; uniform-layer models are unaffected; STRATA_PROFILE_KNAPSACK=0 restores size-blind raw heat ordering.",
+   "retire_after": "",
+   "retired_in": ""
+  },
+  {
    "name": "STRATA_PROFILE_PRIOR_ENTRIES",
    "backends": [
     "sycl"
@@ -61395,6 +61796,39 @@
    "retired_in": ""
   },
   {
+   "name": "STRATA_Q4_GU_RPW",
+   "backends": [
+    "cuda-hip"
+   ],
+   "reads": [
+    {
+     "file": "engine/src/kernels/cuda/iq_kernels.cu",
+     "line": 7754,
+     "backend": "cuda-hip",
+     "fn": "getenv"
+    }
+   ],
+   "parse": "int",
+   "default_state": null,
+   "code_default": null,
+   "engine_sets": [],
+   "engine_defaults": [],
+   "launch_files": [],
+   "launch_sets": [],
+   "launch_reads": [],
+   "doc_mentions": [],
+   "first_commit": "",
+   "first_date": "",
+   "since": "",
+   "last_commit": "",
+   "last_date": "",
+   "status": "opt-in",
+   "owner": "kernels/cuda",
+   "note": "Rows per warp (1, 2, or default 4) for s27_gu_kernel on Qwen3.6/4-35B-A3B geometry (n_embd=2048, n_ff=512, d_type=13); 1 raises wave occupancy on wide-CU RDNA3 GPUs (e.g. 96-CU RX 7900 XTX).",
+   "retire_after": "",
+   "retired_in": ""
+  },
+  {
    "name": "STRATA_Q4_HIP_NO_CHUNK",
    "backends": [
     "hip"
@@ -62912,6 +63346,34 @@
    "status": "opt-in",
    "owner": "kernels/cuda",
    "note": "[auto] documented for users (docs/NVIDIA_V100.md:65), 1 more",
+   "retire_after": "",
+   "retired_in": ""
+  },
+  {
+   "name": "STRATA_Q8_HOIST",
+   "backends": [
+    "cuda-hip"
+   ],
+   "reads": [
+    {
+     "file": "engine/src/kernels/cuda/native_mmvq.cu",
+     "line": 1671,
+     "backend": "cuda-hip",
+     "fn": "getenv"
+    }
+   ],
+   "parse": "flag",
+   "default_state": "on",
+   "code_default": null,
+   "engine_sets": [],
+   "engine_defaults": [],
+   "launch_files": [],
+   "launch_sets": [],
+   "launch_reads": [],
+   "doc_mentions": [],
+   "status": "",
+   "owner": "",
+   "note": "",
    "retire_after": "",
    "retired_in": ""
   },
@@ -70539,6 +71001,34 @@
    "retired_in": ""
   },
   {
+   "name": "STRATA_SPLIT_BALANCE_PCT",
+   "backends": [
+    "cuda-hip"
+   ],
+   "reads": [
+    {
+     "file": "engine/src/program/generate.cpp",
+     "line": 7904,
+     "backend": "cuda-hip",
+     "fn": "getenv"
+    }
+   ],
+   "parse": "string",
+   "default_state": null,
+   "code_default": null,
+   "engine_sets": [],
+   "engine_defaults": [],
+   "launch_files": [],
+   "launch_sets": [],
+   "launch_reads": [],
+   "doc_mentions": [],
+   "status": "",
+   "owner": "",
+   "note": "",
+   "retire_after": "",
+   "retired_in": ""
+  },
+  {
    "name": "STRATA_SPLIT_CHUNK16K",
    "backends": [
     "cuda-hip"
@@ -71228,6 +71718,39 @@
    "status": "research",
    "owner": "program",
    "note": "[auto] not documented for users; code default not readable from the call",
+   "retire_after": "",
+   "retired_in": ""
+  },
+  {
+   "name": "STRATA_SPLIT_PF_PER_1K_MIB",
+   "backends": [
+    "cuda-hip"
+   ],
+   "reads": [
+    {
+     "file": "engine/src/program/generate.cpp",
+     "line": 7448,
+     "backend": "cuda-hip",
+     "fn": "getenv"
+    }
+   ],
+   "parse": "int",
+   "default_state": null,
+   "code_default": "0",
+   "engine_sets": [],
+   "engine_defaults": [],
+   "launch_files": [],
+   "launch_sets": [],
+   "launch_reads": [],
+   "doc_mentions": [],
+   "first_commit": "",
+   "first_date": "",
+   "since": "",
+   "last_commit": "",
+   "last_date": "",
+   "status": "opt-in",
+   "owner": "program",
+   "note": "Opt-in: override the split-stage prefill scratch estimate (MiB per 1024 prefill chunk tokens, default 680) for narrower models such as Qwen4 q4_lite (n_embd=2048) to avoid over-reserving VRAM and needlessly evicting experts.",
    "retire_after": "",
    "retired_in": ""
   },
