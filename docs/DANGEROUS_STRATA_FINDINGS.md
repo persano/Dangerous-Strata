@@ -334,6 +334,36 @@ cherry-pick, so plain decode there still ran T=2 windows.
 - Vulkan side: on b13046, `--spec-draft-n-max 3` and `4` are slower than `2` (27.9 and 20.6 vs 29.7 tok/s) and
   `-ctv q4_0` decoded 30.2 tok/s; every Vulkan arm hit the 2 GB RAM stop (mmap plus WDDM shared memory).
 
+### 13c. Arc 140V SYCL Rounds 3-5: UD-IQ3_XXS, launchers, parity fix, 0.1.76 (2026-12-07)
+
+Round 3 built `sycl-iq3s-down` (AOT `lnl`) and ran UD-IQ3_XXS, which Round 2's build refused. Rounds 3 and 4 are the
+laptop agent's numbers; Round 5 I ran myself on the laptop over SSH.
+
+| Arm | Model / drafting | Pass | 4.5K prefill tok/s | Decode T1 / T2 tok/s | Min free RAM GB |
+|---|---|---|---|---|---|
+| Vulkan `b12992` (round 1) | UD-Q3_K_XL, MTP n=2 | 6/6 | 326.8 | 29.0 / 25.1 | 0.05 |
+| R2 A6 | UD-IQ4_XS, suffix 4 | 6/6 | 310.8 | 26.1 / 22.0 | 2.46 |
+| R3 B1 | UD-IQ3_XXS, suffix 4 | 6/6 | 321.5 | 24.6 / 23.4 | 4.49 |
+| **R3 B2 (shipped)** | **UD-IQ3_XXS, MTP + suffix 4** | **6/6** | **311.7** | **34.2 / 30.8** | **3.93** |
+| R4 B2, `STRATA_MIRROR_MIB=10240` | same | 6/6 | 319.9 | 33.5 / 30.6 | 3.87 |
+| R5 B2, shipped build (mine) | same | 5/5, 5/5 | 320.6 / 317.6 | 34.2 / 31.1, 34.1 / 30.9 | 3.13-3.67 after load |
+| R5 B2, `0.1.76` build (mine) | same | 5/5, 5/5 | 316.9 / 318.3 | 34.1 / 30.8, 34.2 / 30.6 | 3.33-3.77 after load |
+
+- B2 beats the laptop's Vulkan setup on decode (+18% / +23%) with a 6/6 pass and about 4 GB free RAM instead of 0.05.
+  It now runs from `Qwen4-IntelSYCL-Start.bat` on `:8084` (MTP + suffix-draft 4, `k8v4`, 32K, `STRATA_MIRROR_MIB=11264`)
+  with an additive OpenCode provider; the Vulkan launcher stays as the fallback.
+- `STRATA_MIRROR_MIB=10240` freed no RAM (3.87 vs 3.91 GB min free) and was about 2% slower, so it stays at `11264`.
+- The `iq3_xxs avx2 gate rows vs ggml vec_dot: rel 1e+33` failures in the SYCL `native_expert_parity` were a harness bug,
+  not a kernel bug: the SYCL copy of the test never called `ggml_cpu_init()`, so ggml's `vec_dot` reference returned 0.
+  `STRATA_NO_AVXVNNI=1` and `STRATA_IQ256_GATHER=0` gave identical numbers, which pointed at the reference. With the
+  call added (`f96e546d8`) the check reads 3e-8 and the run is 0 failures on layers 0/12/23/24/32/39 and synthetic.
+  The test needs `Q4KQ_PARITY_EMBD=2048 Q4KQ_PARITY_FF=512` for Qwen4; without them it stops at "expert geometry is
+  not whole blocks".
+- Upstream `0.1.76` does not compile for SYCL: `kv_stream.hpp` uses `kWindowMaxT`, which the SYCL copy of
+  `qsa_decode_attn.hpp` does not pull in. Including `window_limits.hpp` in `kv_stream.hpp` fixes it (`fdda19fee`).
+- Branch `sycl-iq3s-down-0176` (the IQ3 down kernels plus both fixes on `0.1.76`) matches the shipped build within
+  noise, so the laptop stays on the shipped build for now; the branch is ready for a PR.
+
 ### 14. Rebase onto upstream 0.1.76 (2026-12-07)
 
 The maintainer closed `#8341` because upstream `#8211` (engine `0.1.76`, release `v0.2.28`) covers it, so I rebuilt
@@ -394,8 +424,11 @@ base/test/base/test:
 
 Flash-Next (`main` target) rebuilt on `0.1.76` is slower: decode 102.6/101.2 -> 95.6/93.5 tok/s (-7%), code-edit -6%,
 cold prefill unchanged. `STRATA_KV_SHORT_FAST`, which I did not carry to `0.1.76`, is not the cause: on the old build it
-measures 105.0/104.4 on vs 104.6/104.8 off. So `bin\main` stays on the pre-`0.1.76` build; the cause is somewhere in
-upstream's `0.1.74 -> 0.1.76` changes and is not found yet.
+measures 105.0/104.4 on vs 104.6/104.8 off. Pure upstream is not the cause either: `0.1.75` vs `0.1.76` without my
+patches measured 97.6/100.8 vs 102.7/99.6. So the loss sits in my `0.1.76` patch stack. A bisect over that stack was
+inconclusive: several commits do not build on their own (an `iq_avx512.cpp` merge slip fixed later in `8642573d4`), and
+a game held the GPU at 91% during most steps, so even the reference arm swung from 100 to 34 tok/s. `bin\main` stays on
+the pre-`0.1.76` build until I rerun the bisect on an idle GPU.
 
 ## Final quality check (shipped configs, 16-task eval, greedy)
 
