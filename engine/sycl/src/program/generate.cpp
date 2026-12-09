@@ -99,6 +99,8 @@ namespace strata::prefill { bool set_ep_peer(Prefill& pf, int device, core::Expe
 #include "strata/spec/suffix_drafter.hpp"
 #include "strata/kernels/cvec.hpp"
 #include "strata/kernels/lora.hpp"
+#include "strata/kernels/f16_bits.hpp"
+#include "strata/kernels/bf16_bits.hpp"
 #include "strata/core/progress.hpp"
 #include "strata/core/device.hpp"
 #include "strata/core/emulate.hpp"
@@ -1703,7 +1705,7 @@ bool load_lora_adapters(const Options& o, const strata::core::ModelGeometry& g, 
             for (size_t i = 0; i < out.size(); ++i) {
                 uint16_t h;
                 std::memcpy(&h, p + 2 * i, 2);
-                out[i] = t.type == 1 ? strata::fp16_to_fp32(h) : strata::bf16_to_fp32(h);
+                out[i] = t.type == 1 ? strata::kernels::f32_from_f16(h) : strata::kernels::f32_from_bf16(h);
             }
         } else {
             err = t.name + ": " + t.type_name() + " (f32, f16 or bf16 only)";
@@ -11427,7 +11429,7 @@ int main(int argc, char **argv) try {
                 return imgs_below(req_imgs, L) == pre_imgs;
             };
             const bool want_cvec = strata::kernels::cvec().loaded() ? req_cvec != 0 : true;
-            const bool want_lora = strata::kernels::lora().loaded() ? req_lora != 0 : true;
+            const bool want_lora = strata::kernels::lora().loaded ? req_lora != 0 : true;
             // the last request's final commit may still be running on the verifier's stream (set_commit_async):
             // everything below reads, restores or zeroes the session from other streams and the host (the end of the
             // last request waited already; this covers a request that ended on an error path)
@@ -11702,7 +11704,7 @@ int main(int argc, char **argv) try {
                 lora_cached = want_lora;
             }
             if (strata::kernels::cvec().loaded()) strata::kernels::cvec_set_enabled(want_cvec);
-            if (strata::kernels::lora().loaded()) strata::kernels::lora_set_enabled(want_lora);
+            if (strata::kernels::lora().loaded) strata::kernels::lora_set_enabled(want_lora);
             // this request rewrites every cell from `resume` on, so a checkpoint past it (or not on this prompt's
             // path) no longer has its cells; the ones kept are prefixes of both the old tokens and the new
             checks.erase(std::remove_if(checks.begin(), checks.end(), [&](const ConvCheckpoint& c) {
