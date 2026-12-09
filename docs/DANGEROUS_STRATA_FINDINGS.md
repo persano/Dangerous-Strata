@@ -607,6 +607,18 @@ ABBA on an idle PC against the previous production binaries (3.8K code prompt, 2
 
 All five production launchers (Turbo, Gaming, Gaming-Loop, Full, Flash-Next) passed live smoke tests on the new binaries (`bin\q4_lite`, `bin\main`; rollback in `*.bak-20261209`).
 
+### 14f. Bartowski IQ3_XXS, 250 W Rebench, Governor & `--loop-coda` (2026-12-09)
+
+- **Bartowski `Qwen4-35B-A3B-IQ3_XXS.gguf` (27.9 GB):** rejected before perplexity. `terminal/tools/qwen4_intake.py` classifies it as **CASE C (incompatible on all backends)**: 11 of 40 layers mix `ffn_gate_exps` and `ffn_up_exps` quant types (`IQ3_XXS/IQ4_XS` on 10 layers, `IQ4_XS/Q4_K` on layer 39), and Strata's fused gate/up expert kernels require matching types per layer (`iq_pack.py`: `layer 0: gate and up differ in type`). Deleted the Bartowski files; `UD-IQ3_XXS` stays the default.
+- **250 W full rebench (`logs/readme-rebench-20261209.json`, `v0.2.29` + `#8778`, DFlash2 active):**
+  - **Turbo (`:8085`, Loop OFF):** `289.2 tok/s` decode, `882.1` code-edit, `4,460.6` cold prefill, `21,324 MiB` VRAM, **`16/16`** (`8/8` tool, `8/8` intel, `263.8` avg decode, `4,047.0` 4.5K needle pp, `0.149 s` turn-2 TTFT).
+  - **Full (`:8085`, Loop ON):** `195.3 tok/s` decode, `741.8` code-edit, `3,001.5` cold prefill, `22,564 MiB` VRAM, **`16/16`** (`164.2` avg decode, `2,621.6` needle pp, `0.198 s` turn-2 TTFT).
+  - **Gaming (`:8084`, 9 GB reserve, Loop ON, Gov ON):** `194.4 tok/s` decode, `720.1` code-edit, `2,947.9` cold prefill, `15,374 MiB` VRAM, **`16/16`** (`154.7` avg decode, `2,495.8` needle pp, `0.221 s` turn-2 TTFT). Gaming retains `99.5%` of Full's decode while freeing `7.2 GiB` VRAM.
+  - **Flash-Next `IQ1_M` (`:8080`, `SPEC_FIXED=1`, Gov OFF):** `105.5 tok/s` decode, `161.4` code-edit, `2,171.6` cold prefill, `22,034 MiB` VRAM, **`15/16`** (`8/8` tool, `7/8` intel, `98.8` avg decode, `2,009.6` needle pp, `0.356 s` turn-2 TTFT).
+  - **RTX 3090 250 W `nvidia-smi` telemetry during Turbo (`logs/nvidia-smi-turbo-250w.csv`, 500 ms):** median `1,395 MHz` SM clock (`1,230–1,935 MHz`), `9,501 MHz` memory clock, `247.8 W` median (`251.6 W` max), `SwPowerCap` only (no thermal throttling).
+- **Gaming CPU governor (`STRATA_CPU_GOVERNOR`, `Run-GovernorProxy.py`, 45 s per arm, 9 GB reserve):** foreground 60 fps CPU chunk p50 `5.67 ms` idle, `8.46 / 8.31 ms` with governor off (`+2.7 ms`), and **`5.74 ms`** with governor on (`+0.07 ms` over idle, 0 missed frames), at `143.1` vs `143.9 tok/s` decode (`-0.6%`, noise). Stays **ON** for Gaming, **OFF** elsewhere.
+- **`--loop-coda` (`quant_quality.py` on Full, `UD-IQ3_XXS`):** `universal` (`5.843` overall / `27.209` agent PPL) beats `compact` (`5.871` / `27.434`, `+0.48%` / `+0.83%` worse). Stays default `universal`.
+
 ## Final quality check (shipped configs, 16-task eval, greedy)
 
 | Profile | Tool | Reasoning | Total | Avg decode | 4.5K needle prefill | Turn-2 tool TTFT |
