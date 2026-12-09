@@ -364,6 +364,43 @@ laptop agent's numbers; Round 5 I ran myself on the laptop over SSH.
 - Branch `sycl-iq3s-down-0176` (the IQ3 down kernels plus both fixes on `0.1.76`) matches the shipped build within
   noise, so the laptop stays on the shipped build for now; the branch is ready for a PR.
 
+### 13d. Arc 140V SYCL Rounds 6-10: upstream v0.2.29, MTP cache, DFlash2 (2026-12-08)
+
+I ran these on the laptop over SSH: UD-IQ3_XXS, 32K, `k8v4`, the 6-task terminal harness, and two runs per arm. "Upstream"
+means upstream `main` `3c18849d1` (v0.2.29) plus the #8639 PLE fix, built with `STRATA_SYCL_AOT=lnl`. Acceptance is
+the number of accepted draft tokens divided by the number drafted, summed over all tasks.
+
+| Arm | Pass | 4.5K prefill tok/s | Decode t1 / t2 / t4 tok/s | Draft accept |
+|---|---|---|---|---|
+| R6 fork build (`sycl-iq3s-down`), MTP + suffix 4 | 6/6, 6/6 | 325.2 / 307.0 | 34.3 / 31.3 / 34.2 | 60% |
+| R7 upstream, MTP, default env | 6/6, 6/6 | 321.2 / 315.4 | 24.3 / 19.8 / 24.2 | 29% |
+| R9 upstream, MTP, `STRATA_PRIVATE_MTP_Q8_SOA=0` | 6/6, 6/6 | 323.0 / 317.3 | 34.5 / 29.9 / 34.4 | 58% |
+| **R7 upstream, DFlash2 (`--draft-tap block-input`, drafting manual)** | **6/6, 6/6** | **319.7 / 316.7** | **40.3 / 35.0 / 39.6** | **87%** |
+| R10 upstream + PLE-gather half of #8639 only | 6/6 | 317.8 | 24.5 / 19.9 / 21.8 | 28% |
+| R10 upstream + `/fp:precise` half of #8639 only | 1/5 | 322.0 | 24.7 / 19.0 / 23.7 | 28% |
+| R11 upstream + PLE-gather half + #8914 fix (PR #8920), default env | 6/6, 6/6 | 314.9 / 317.4 | 33.2 / 31.7 / 32.8 | 59% |
+| R12 same build as R11, `STRATA_PRIVATE_MTP_Q8_SOA=0` | 6/6 | 320.5 | 32.5 / 31.4 / 32.5 | 60% |
+| **R13 upstream + #8915 fix, DFlash2 picked by the terminal** | **6/6, 6/6** | **315.8 / 318.7** | **41.7 / 36.1 / 43.4** | **76%** |
+
+- **Upstream MTP on the 140V is about 30% slower than my fork. The cause is `B60_MTP_Q8_CACHE`.**
+  `b60_mtp_q8_cache_requested()` turns the cache on whenever `n_embd != 2560`, which is true for Qwen4. The Lunar Lake
+  iGPU also reports as Battlemage. With the cache on, MTP acceptance halves, from 58% to 29%. With
+  `STRATA_PRIVATE_MTP_Q8_SOA=0`, upstream matches the fork. I reported this upstream as #8914, and my fix keeps the
+  cache off integrated GPUs (PR #8920). R10-up-ple and R11 differ only by that fix. R11 and R12 produce the same
+  completion lengths on every task, so the fix behaves exactly like the env switch.
+- **DFlash2 is the fastest drafter on the laptop: +17% over the fork's MTP on t1 and t4, at 87% acceptance.**
+  Upstream's terminal strips `--draft` on anything but CUDA on the q4_lite path (`drafting.py`, `apply()`), although the
+  SYCL engine runs the Qwen4 drafter. R7 therefore used `"drafting": "manual"`. I reported this as #8915, with a
+  two-line fix. With the fix, the terminal adds its own flags (`--draft-fallback none`, `--mtp-draft-vocab`,
+  `--draft-conf 0.35`). In R13 that gave +3% on t1 and +10% on t4 over my manual flags in R7, at 76% acceptance.
+- **The PLE-gather half of #8639 is the whole fix for the garbage output; `/fp:precise` alone does not fix it.** Unfixed
+  v0.2.29 passed 2/6 at 21 tok/s.
+- **R8 (fork engine + DFlash2) is invalid.** The fork terminal has the same CUDA-only gate, and the fork SYCL engine
+  lacks upstream `708f480a1`, so it ran suffix-only (22-26 tok/s).
+- **The laptop's default launcher now runs upstream v0.2.29 + #8639 + the #8915 terminal fix, with `"drafting": "dflash2"`.**
+  The engine and terminal live in `sycl-live` / `build-sycl-live`. I checked the launcher end to end. The previous MTP
+  config stays as `.bak-pre-df2` for rollback.
+
 ### 14. Rebase onto upstream 0.1.76 (2026-12-07)
 
 The maintainer closed `#8341` because upstream `#8211` (engine `0.1.76`, release `v0.2.28`) covers it, so I rebuilt
