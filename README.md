@@ -232,16 +232,17 @@ about 2% decode; with it on, the drafter acceptance changes with the text, so th
 | **Flash-Next `IQ1_M`** · Stock `0.1.70` | `22.4 GB` | `7/8` | `7/8` | `14/16` | `89.2 tok/s` | `1,958.5 tok/s` | `0.375 s` |
 | **Flash-Next `IQ1_M`** · **Dangerous Strata** `v0.2.29` (`SPEC_FIXED=1`) | `21.5 GB` | **`8/8`** | `7/8` | **`15/16`** | **`98.8 tok/s`** | **`2,009.6 tok/s`** | **`0.356 s`** |
 
-### Laptop SYCL Benchmarks (Windows 11, Intel Core Ultra 7 258V, Arc 140V iGPU, 32 GB Unified RAM, `UD-IQ3_XXS`)
-Measured on my Lunar Lake laptop (SYCL `v0.2.29` with my `#8639` PLE-gather fix, `#8920` discrete-only B60 MTP Q8 cache fix, and `#8930` SYCL Qwen4 DFlash2 TUI fix; 6-task laptop harness, `t2pp` prefill, `t1`/`t2`/`t4` decode):
+### Laptop SYCL Benchmarks (Windows 11, Intel Core Ultra 7 258V, Arc 140V iGPU, 32 GB Unified RAM)
+Measured on my Lunar Lake laptop (SYCL `v0.2.29` with my `#8639` PLE-gather fix, `#8920` discrete-only B60 MTP Q8 cache fix, and `#8930` SYCL Qwen4 DFlash2 TUI fix):
 
-| Setup | Pass | Prefill (`t2pp`) | Decode (`t1` / `t2` / `t4`) | Draft Acceptance |
-| :--- | :---: | :---: | :---: | :---: |
-| **Upstream `v0.2.29` + `#8639` · MTP** *(before `#8920`)* | `6/6` | `314.9 tok/s` | `24.5 / 20.0 / 24.0 tok/s` | `28%` |
-| **`bleeding-edge` (`v0.2.29` + `#8920`) · MTP** | `6/6` | `323.2 tok/s` | `34.4 / 29.9 / 34.0 tok/s` | `58%` |
-| **Live `sycl-live` (`v0.2.29` + `#8639` + `#8930`) · DFlash2** | **`6/6`** | **`315.8–318.7 tok/s`** | **`41.7 / 36.1 / 43.4 tok/s`** | **`76%`** |
+| Setup | 6-Task Harness | 16-Task Eval (Tool / Intel) | RAM Used (Free) | Prefill (`t2pp` / 4.5K Needle) | Decode (`t1` / `t2` / `t4` · 16-Task Avg) | Draft Accept |
+| :--- | :---: | :---: | :---: | :---: | :---: | :---: |
+| **Upstream `v0.2.29` + `#8639` · `UD-IQ3_XXS` MTP** *(before `#8920`)* | `6/6` | — | — | `314.9 tok/s` | `24.5 / 20.0 / 24.0 tok/s` | `28%` |
+| **`bleeding-edge` (`v0.2.29` + `#8920`) · `UD-IQ3_XXS` MTP** | `6/6` | — | — | `323.2 tok/s` | `34.4 / 29.9 / 34.0 tok/s` | `58%` |
+| **`sycl-live` · `UD-IQ3_XXS` (32K, DFlash2)** | `6/6` | `15/16` (`7/8` · `8/8`) | `20.1 GB` (`3.4 GB`) | `315.8–318.7` / `315.3 tok/s` | `41.7 / 36.1 / 43.4` · `37.5 tok/s` | `76%` |
+| **`sycl-live` · `UD-IQ2_XXS` (64K, DFlash2, daily default)** | **`6/6`** | **`15/16`** (`7/8` · **`8/8`**) | **`15.2 GB`** (**`8.5 GB`**) | **`310.0–328.0`** / **`312.0 tok/s`** | **`39.7 / 36.7 / 40.6`** · **`36.8 tok/s`** (`43.7` live 64K) | **`76–84%`** |
 
-*(Lunar Lake SYCL notes: tested on Intel driver `32.0.101.9175` with Intel Graphics Software Shared GPU Memory Override set to ~70% / `22 GB` — the older `32.0.101.6042` driver lacks `ext_intel_free_memory` and fails at startup. In Round 15 I also A/B-tested five hidden SYCL opt-ins on the live DFlash2 setup: `STRATA_SYCL_GR_CACHED_NORM=3`+`GR_LO_ONCE=1`+`GR_NORM_BOUNDS=1`, `STRATA_SYCL_GDN_STATE_COMMIT=1`, `STRATA_SYCL_EXPERT_STAGE=1`, and `STRATA_DMA_BATCH=2` were all flat within noise, while `STRATA_SYCL_MIRROR_ADAPT=1` cost `-2%`, so I leave all five off.)*
+*(The only missed task on both Qwen4 SYCL rows is `T3_key_order_cache`, because `sycl-live` uses upstream `v0.2.29` `terminal/` without the fork's `STRATA_TOOL_ORDER=1` patch; `0` JSON errors, `0` leaked XML. `UD-IQ2_XXS` matches `UD-IQ3_XXS` at `15/16` (`8/8` intel) while using `5.0 GB` less RAM and running `64K` context with `92.6%` (`9,479/10,240`) of experts resident in VRAM. Tested on Intel driver `32.0.101.9175` with Shared GPU Memory Override at ~70% / `22 GB` — the older `32.0.101.6042` driver lacks `ext_intel_free_memory` and fails at startup. In Round 15 I also A/B-tested five hidden SYCL opt-ins: `GR_CACHED_NORM=3`+`GR_LO_ONCE=1`+`GR_NORM_BOUNDS=1`, `GDN_STATE_COMMIT=1`, `EXPERT_STAGE=1`, and `DMA_BATCH=2` were flat, while `MIRROR_ADAPT=1` cost `-2%`, so I leave all five off.)*
 
 ---
 
