@@ -9,7 +9,7 @@
 > - **Not officially supported or endorsed by Strata.** Please do **not** open bug reports on `Niko1221/Strata` for issues occurring on this fork.
 > - **Testing scope:** Compiled and verified on **Windows 11 x64 + NVIDIA RTX 3090 (`sm_86`, 24 GB VRAM) + AMD Ryzen 7 5800X3D (AVX2, 32 GB RAM) + CUDA 13.5.37 / cuBLAS 13.10.0.20 / MSVC 14.44**. Other NVIDIA architectures (Turing `sm_75` via `#8467`, Ada/Blackwell), AVX-512 CPUs (Zen 5 / Ice Lake+ via `#8428`/`#8515`/`#8526`), Windows Intel Arc / Lunar Lake SYCL (`#4712`/`#7862`), Linux, macOS Metal, and AMD HIP have **not been fully tested on hardware by me**.
 > - **Branch layout:**
->   - `bleeding-edge` *(default)* — curated `sm_86` + Turing + AVX-512 + Windows Intel SYCL + Qwen4/Flash-Next patch stack + local patches, synced to upstream **`v0.2.29`** (`3c18849d1`), with nentor's `#8778` sm_86 kernels, runtime LoRA (`--lora`), and my SYCL fixes (`#8914`/`#8915`) on top.
+>   - `bleeding-edge` *(default)* — curated `sm_86` + Turing + AVX-512 + Windows Intel SYCL + Qwen4/Flash-Next patch stack + local patches, synced to upstream **`v0.2.29`** (`3c18849d1`), with nentor's `#8778` sm_86 kernels, runtime LoRA (`--lora`), and my SYCL/TUI fixes (`#8920`, `#8930`, `#9008`) on top.
 >   - `main` — clean, unmodified mirror of `Niko1221/Strata@main` (`209be8e61`, not moved).
 >   - `backup/bleeding-edge-pre0176` — the previous `bleeding-edge` on the `0.1.75` base, kept for comparison.
 > - **Official stable releases:** For daily stability, installers, and full documentation, use upstream [**Niko1221/Strata**](https://github.com/Niko1221/Strata).
@@ -240,6 +240,8 @@ Measured on my Lunar Lake laptop (SYCL `v0.2.29` with my `#8639` PLE-gather fix,
 | **Upstream `v0.2.29` + `#8639` · MTP** *(before `#8920`)* | `6/6` | `314.9 tok/s` | `24.5 / 20.0 / 24.0 tok/s` | `28%` |
 | **`bleeding-edge` (`v0.2.29` + `#8920`) · MTP** | `6/6` | `323.2 tok/s` | `34.4 / 29.9 / 34.0 tok/s` | `58%` |
 | **Live `sycl-live` (`v0.2.29` + `#8639` + `#8930`) · DFlash2** | **`6/6`** | **`315.8–318.7 tok/s`** | **`41.7 / 36.1 / 43.4 tok/s`** | **`76%`** |
+
+*(Lunar Lake SYCL notes: tested on Intel driver `32.0.101.9175` with Intel Graphics Software Shared GPU Memory Override set to ~70% / `22 GB` — the older `32.0.101.6042` driver lacks `ext_intel_free_memory` and fails at startup. In Round 15 I also A/B-tested five hidden SYCL opt-ins on the live DFlash2 setup: `STRATA_SYCL_GR_CACHED_NORM=3`+`GR_LO_ONCE=1`+`GR_NORM_BOUNDS=1`, `STRATA_SYCL_GDN_STATE_COMMIT=1`, `STRATA_SYCL_EXPERT_STAGE=1`, and `STRATA_DMA_BATCH=2` were all flat within noise, while `STRATA_SYCL_MIRROR_ADAPT=1` cost `-2%`, so I leave all five off.)*
 
 ---
 

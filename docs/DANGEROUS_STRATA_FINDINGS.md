@@ -618,6 +618,7 @@ All five production launchers (Turbo, Gaming, Gaming-Loop, Full, Flash-Next) pas
   - **RTX 3090 250 W `nvidia-smi` telemetry during Turbo (`logs/nvidia-smi-turbo-250w.csv`, 500 ms):** median `1,395 MHz` SM clock (`1,230–1,935 MHz`), `9,501 MHz` memory clock, `247.8 W` median (`251.6 W` max), `SwPowerCap` only (no thermal throttling).
 - **Gaming CPU governor (`STRATA_CPU_GOVERNOR`, `Run-GovernorProxy.py`, 45 s per arm, 9 GB reserve):** foreground 60 fps CPU chunk p50 `5.67 ms` idle, `8.46 / 8.31 ms` with governor off (`+2.7 ms`), and **`5.74 ms`** with governor on (`+0.07 ms` over idle, 0 missed frames), at `143.1` vs `143.9 tok/s` decode (`-0.6%`, noise). Stays **ON** for Gaming, **OFF** elsewhere.
 - **`--loop-coda` (`quant_quality.py` on Full, `UD-IQ3_XXS`):** `universal` (`5.843` overall / `27.209` agent PPL) beats `compact` (`5.871` / `27.434`, `+0.48%` / `+0.83%` worse). Stays default `universal`.
+- **Arc 140V SYCL Round 15 (`laptop-r6/bench_r15-*.json`, live `sycl-live` DFlash2, `32.0.101.9175`, 70% Shared GPU Memory Override):** tested 5 SYCL opt-ins (`6/6` and `76%` acceptance on every arm): control `base1`/`base2` `t2pp 311.5–316.6`, `t1/t2/t4 41.4–41.5 / 36.0–36.2 / 43.2–43.6 tok/s`; `GR_CACHED_NORM=3`+`GR_LO_ONCE=1`+`GR_NORM_BOUNDS=1` (`41.4/36.1/43.5`), `GDN_STATE_COMMIT=1` (`41.3/36.2/43.5`), `EXPERT_STAGE=1` (`41.5/36.3/43.5`), `DMA_BATCH=2` (`41.1/36.3/43.3`) all flat; `MIRROR_ADAPT=1` (`40.6/35.5/42.7`) `-2%` slower. Live config stays unchanged.
 
 ## Final quality check (shipped configs, 16-task eval, greedy)
 
