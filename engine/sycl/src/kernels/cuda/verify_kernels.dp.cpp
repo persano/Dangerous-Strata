@@ -263,43 +263,16 @@ __dpct_inline__ void gdn_step_commit_kernel(
     for (int r = 0; r < RPG; ++r) s[r] = base[r * row_stride];
     for (int t = 0; t < n; ++t) {
         const float* ht = hbuf + (size_t) t * C;
-        /*
-        DPCT1118: SYCL group functions and algorithms must be encountered in
-        converged control flow. You may need to adjust the code.
-        */
-        /*
-        DPCT1065: Consider replacing sycl::nd_item::barrier() with
-        sycl::nd_item::barrier(sycl::access::fence_space::local_space) for
-        better performance if there is no access to global memory.
-        */
-        item_ct1.barrier();
+        item_ct1.barrier(sycl::access::fence_space::local_space);
         sk[tid] = ht[qk + qh * S + tid];
-        /*
-        DPCT1118: SYCL group functions and algorithms must be encountered in
-        converged control flow. You may need to adjust the code.
-        */
-        /*
-        DPCT1065: Consider replacing sycl::nd_item::barrier() with
-        sycl::nd_item::barrier(sycl::access::fence_space::local_space) for
-        better performance if there is no access to global memory.
-        */
-        item_ct1.barrier();
+        item_ct1.barrier(sycl::access::fence_space::local_space);
         const float g = sycl::native::exp(gate[(size_t)t * h_v + head]);
         float kv = 0.0f;
 #pragma unroll
         for (int r = 0; r < RPG; ++r)
             kv = sycl::fma(s[r], sk[rg * RPG + r], kv);
         red[rg][col_local] = kv;
-        /*
-        DPCT1118: SYCL group functions and algorithms must be encountered in
-        converged control flow. You may need to adjust the code.
-        */
-        /*
-        DPCT1065: Consider replacing sycl::nd_item::barrier() with
-        sycl::nd_item::barrier(sycl::access::fence_space::local_space) for
-        better performance if there is no access to global memory.
-        */
-        item_ct1.barrier();
+        item_ct1.barrier(sycl::access::fence_space::local_space);
         const float kv_col = red[0][col_local] + red[1][col_local] + red[2][col_local] + red[3][col_local];
         const float delta = (ht[2 * qk + head * S + col] - g * kv_col) * beta[(size_t) t * h_v + head];
 #pragma unroll
@@ -574,43 +547,16 @@ auto &sk = *sycl::ext::oneapi::group_local_memory_for_overwrite<float[S]>(
     for (int r = 0; r < RPG; ++r) s[r] = base[r * row_stride];
     for (int t = 0; t < n; ++t) {
         const float* ht = hbuf + (size_t) t * C;
-        /*
-        DPCT1118: SYCL group functions and algorithms must be encountered in
-        converged control flow. You may need to adjust the code.
-        */
-        /*
-        DPCT1065: Consider replacing sycl::nd_item::barrier() with
-        sycl::nd_item::barrier(sycl::access::fence_space::local_space) for
-        better performance if there is no access to global memory.
-        */
-        item_ct1.barrier();
+        item_ct1.barrier(sycl::access::fence_space::local_space);
         if (tid < S) { sk[tid] = ht[qk + qh * S + tid]; sq[tid] = ht[qh * S + tid]; }
-        /*
-        DPCT1118: SYCL group functions and algorithms must be encountered in
-        converged control flow. You may need to adjust the code.
-        */
-        /*
-        DPCT1065: Consider replacing sycl::nd_item::barrier() with
-        sycl::nd_item::barrier(sycl::access::fence_space::local_space) for
-        better performance if there is no access to global memory.
-        */
-        item_ct1.barrier();
+        item_ct1.barrier(sycl::access::fence_space::local_space);
         const float g = sycl::native::exp(gate[(size_t)t * h_v + head]);
         float kv = 0.0f;
 #pragma unroll
         for (int r = 0; r < RPG; ++r)
             kv = sycl::fma(s[r], sk[rg * RPG + r], kv);
         red[rg][lc] = kv;
-        /*
-        DPCT1118: SYCL group functions and algorithms must be encountered in
-        converged control flow. You may need to adjust the code.
-        */
-        /*
-        DPCT1065: Consider replacing sycl::nd_item::barrier() with
-        sycl::nd_item::barrier(sycl::access::fence_space::local_space) for
-        better performance if there is no access to global memory.
-        */
-        item_ct1.barrier();
+        item_ct1.barrier(sycl::access::fence_space::local_space);
         const float kv_col = red[0][lc] + red[1][lc] + red[2][lc] + red[3][lc];
         const float delta = (ht[2 * qk + head * S + col] - g * kv_col) * beta[(size_t) t * h_v + head];
         float o = 0.0f;
@@ -620,27 +566,9 @@ auto &sk = *sycl::ext::oneapi::group_local_memory_for_overwrite<float[S]>(
             o = sycl::fma(s[r], sq[rg * RPG + r], o);
         }
         if (!WRITE_OUT) continue;
-        /*
-        DPCT1118: SYCL group functions and algorithms must be encountered in
-        converged control flow. You may need to adjust the code.
-        */
-        /*
-        DPCT1065: Consider replacing sycl::nd_item::barrier() with
-        sycl::nd_item::barrier(sycl::access::fence_space::local_space) for
-        better performance if there is no access to global memory.
-        */
-        item_ct1.barrier();
+        item_ct1.barrier(sycl::access::fence_space::local_space);
         red[rg][lc] = o;
-        /*
-        DPCT1118: SYCL group functions and algorithms must be encountered in
-        converged control flow. You may need to adjust the code.
-        */
-        /*
-        DPCT1065: Consider replacing sycl::nd_item::barrier() with
-        sycl::nd_item::barrier(sycl::access::fence_space::local_space) for
-        better performance if there is no access to global memory.
-        */
-        item_ct1.barrier();
+        item_ct1.barrier(sycl::access::fence_space::local_space);
         if (rg == 0 && t >= t_out_begin)
             y[(size_t)t * value_dim + head * S + col] =
                 (red[0][lc] + red[1][lc] + red[2][lc] + red[3][lc]) *
@@ -821,27 +749,9 @@ auto &sk = *sycl::ext::oneapi::group_local_memory_for_overwrite<float[S]>(
 #pragma unroll
     for (int t = 0; t < MAXT; ++t) {
         if (t >= n) break;
-        /*
-        DPCT1118: SYCL group functions and algorithms must be encountered in
-        converged control flow. You may need to adjust the code.
-        */
-        /*
-        DPCT1065: Consider replacing sycl::nd_item::barrier() with
-        sycl::nd_item::barrier(sycl::access::fence_space::local_space) for
-        better performance if there is no access to global memory.
-        */
-        item_ct1.barrier();
+        item_ct1.barrier(sycl::access::fence_space::local_space);
         sk[tid] = kn; sq[tid] = qn;
-        /*
-        DPCT1118: SYCL group functions and algorithms must be encountered in
-        converged control flow. You may need to adjust the code.
-        */
-        /*
-        DPCT1065: Consider replacing sycl::nd_item::barrier() with
-        sycl::nd_item::barrier(sycl::access::fence_space::local_space) for
-        better performance if there is no access to global memory.
-        */
-        item_ct1.barrier();
+        item_ct1.barrier(sycl::access::fence_space::local_space);
         if (t + 1 < n) {
             const float* hn = hbuf + (size_t) (t + 1) * C;
             kn = hn[qk + qh * S + tid]; qn = hn[qh * S + tid];
@@ -852,16 +762,7 @@ auto &sk = *sycl::ext::oneapi::group_local_memory_for_overwrite<float[S]>(
         for (int r = 0; r < RPG; ++r)
             kv = sycl::fma(s[r], sk[rg * RPG + r], kv);
         red[rg][lc] = kv;
-        /*
-        DPCT1118: SYCL group functions and algorithms must be encountered in
-        converged control flow. You may need to adjust the code.
-        */
-        /*
-        DPCT1065: Consider replacing sycl::nd_item::barrier() with
-        sycl::nd_item::barrier(sycl::access::fence_space::local_space) for
-        better performance if there is no access to global memory.
-        */
-        item_ct1.barrier();
+        item_ct1.barrier(sycl::access::fence_space::local_space);
         const float kv_col = red[0][lc] + red[1][lc] + red[2][lc] + red[3][lc];
         const float delta = (vv[t] - g * kv_col) * bv[t];
         float o = 0.0f;   // unused: kept because the measured code had it (without it: 51 us instead of 39 at 1 row)
@@ -2260,7 +2161,11 @@ void gdn_step_norm_multi(float* state, const float* h, int conv_channels, const 
                     dpct_kernel_name<class gdn_state_replay_kernel_e4d4c4,
                                      dpct_kernel_scalar<kVerifyMaxT>>>(
                     sycl::nd_range<3>(grid * block, block), exp_props,
-                    [=](sycl::nd_item<3> item_ct1) {
+                    [=](sycl::nd_item<3> item_ct1)
+#ifdef STRATA_XMX_SG16
+                        [[sycl::reqd_sub_group_size(16)]]
+#endif
+                    {
                         gdn_state_replay_kernel<kVerifyMaxT>(
                             state, h, conv_channels, gate, beta, h_k, h_v,
                             n_tok, n_keep);
@@ -2281,7 +2186,11 @@ void gdn_step_norm_multi(float* state, const float* h, int conv_channels, const 
                         dpct_kernel_name<class gdn_step_split_kernel_83c676,
                                          dpct_kernel_scalar<true>>>(
                         sycl::nd_range<3>(grid * block, block), exp_props,
-                        [=](sycl::nd_item<3> item_ct1) {
+                        [=](sycl::nd_item<3> item_ct1)
+#ifdef STRATA_XMX_SG16
+                            [[sycl::reqd_sub_group_size(16)]]
+#endif
+                        {
                             gdn_step_split_kernel<true>(
                                 state, h, conv_channels, gate, beta, y, h_k,
                                 h_v, n_tok, n_keep, t_out_begin);
@@ -2354,7 +2263,12 @@ void gdn_step_norm_multi(float* state, const float* h, int conv_channels, const 
                     sycl::nd_range<3>(sycl::range(1, 4u, (unsigned)h_v) *
                                           sycl::range(1, RG, 32),
                                       sycl::range(1, RG, 32)),
-                    exp_props, [=](sycl::nd_item<3> item_ct1) {
+                    exp_props,
+                    [=](sycl::nd_item<3> item_ct1)
+#ifdef STRATA_XMX_SG16
+                        [[sycl::reqd_sub_group_size(16)]]
+#endif
+                    {
                         gdn_step_commit_kernel(state, h, conv_channels, gate,
                                                beta, h_k, h_v, n_keep);
                     });
@@ -2371,7 +2285,8 @@ void gdn_step_norm_multi(float* state, const float* h, int conv_channels, const 
         info::device::max_work_group_size. Adjust the work-group size if needed.
         */
         if (all_out) {
-            auto exp_props = sycl::ext::oneapi::experimental::properties{};
+            auto exp_props = sycl::ext::oneapi::experimental::properties{
+                sycl::ext::intel::experimental::grf_size<256>};
 
             strata::kprof::kp(strata::q_of(stream), __FILE__, __func__, __LINE__)
                 ->template parallel_for<dpct_kernel_name<
@@ -2391,7 +2306,8 @@ void gdn_step_norm_multi(float* state, const float* h, int conv_channels, const 
         info::device::max_work_group_size. Adjust the work-group size if needed.
         */
         else {
-            auto exp_props = sycl::ext::oneapi::experimental::properties{};
+            auto exp_props = sycl::ext::oneapi::experimental::properties{
+                sycl::ext::intel::experimental::grf_size<256>};
 
             strata::kprof::kp(strata::q_of(stream), __FILE__, __func__, __LINE__)
                 ->template parallel_for<dpct_kernel_name<
@@ -2412,7 +2328,8 @@ void gdn_step_norm_multi(float* state, const float* h, int conv_channels, const 
         the limit. To get the device limit, query
         info::device::max_work_group_size. Adjust the work-group size if needed.
         */
-        auto exp_props = sycl::ext::oneapi::experimental::properties{};
+        auto exp_props = sycl::ext::oneapi::experimental::properties{
+            sycl::ext::intel::experimental::grf_size<256>};
 
         strata::kprof::kp(strata::q_of(stream), __FILE__, __func__, __LINE__)
             ->template parallel_for<dpct_kernel_name<
@@ -2431,7 +2348,8 @@ void gdn_step_norm_multi(float* state, const float* h, int conv_channels, const 
         the limit. To get the device limit, query
         info::device::max_work_group_size. Adjust the work-group size if needed.
         */
-        auto exp_props = sycl::ext::oneapi::experimental::properties{};
+        auto exp_props = sycl::ext::oneapi::experimental::properties{
+            sycl::ext::intel::experimental::grf_size<256>};
 
         strata::kprof::kp(strata::q_of(stream), __FILE__, __func__, __LINE__)
             ->template parallel_for<dpct_kernel_name<
