@@ -9,7 +9,7 @@
 > - **Not officially supported or endorsed by Strata.** Please do **not** open bug reports on `Niko1221/Strata` for issues occurring on this fork.
 > - **Testing scope:** Compiled and verified on **Windows 11 x64 + NVIDIA RTX 3090 (`sm_86`, 24 GB VRAM) + AMD Ryzen 7 5800X3D (AVX2, 32 GB RAM) + CUDA 13.5.37 / cuBLAS 13.10.0.20 / MSVC 14.44**. Other NVIDIA architectures (Turing `sm_75` via `#8467`, Ada/Blackwell), AVX-512 CPUs (Zen 5 / Ice Lake+ via `#8428`/`#8515`/`#8526`), Windows Intel Arc / Lunar Lake SYCL (`#4712`/`#7862`), Linux, macOS Metal, and AMD HIP have **not been fully tested on hardware by me**.
 > - **Branch layout:**
->   - `bleeding-edge` *(default)* — curated `sm_86` + Turing + AVX-512 + Windows Intel SYCL + Qwen4/Flash-Next patch stack + local patches, rebased on upstream **`0.1.77`** (`3f72fa282`), with nentor's `#8778` sm_86 kernels on top.
+>   - `bleeding-edge` *(default)* — curated `sm_86` + Turing + AVX-512 + Windows Intel SYCL + Qwen4/Flash-Next patch stack + local patches, synced to upstream **`v0.2.29`** (`3c18849d1`), with nentor's `#8778` sm_86 kernels, runtime LoRA (`--lora`), and my SYCL fixes (`#8914`/`#8915`) on top.
 >   - `main` — clean, unmodified mirror of `Niko1221/Strata@main` (`209be8e61`, not moved).
 >   - `backup/bleeding-edge-pre0176` — the previous `bleeding-edge` on the `0.1.75` base, kept for comparison.
 > - **Official stable releases:** For daily stability, installers, and full documentation, use upstream [**Niko1221/Strata**](https://github.com/Niko1221/Strata).
@@ -149,7 +149,8 @@ Cherry-picked from [@alesha-pro](https://github.com/alesha-pro)'s `sm_86` fork. 
 | `STRATA_ANSWER_TEMP=<float>` | Fork (Basalt `#1664`) | Off | Switch decode temperature right after `</think>` |
 | `--spec 7` | Upstream | `4` in my old configs | 7-draft DFlash2 window; required on 64-row builds (replaces the old `STRATA_DF2_SPEC7=1`, which `0.1.76` no longer reads) |
 | `STRATA_DF2_ATTN_MODE=noncausal` | Upstream | `causal` on `q4_lite` | Non-causal drafter attention; the causal default cost `-4.7%` decode on my 3090 |
-| `STRATA_MOE_SH9=0` | alesha-pro | On | SH9 MoE kernels; tuned for GSQ `IQ2_*`, cost `~3%` decode on `UD-IQ3_XXS`, so I turn them off |
+| `STRATA_MOE_SH9=1` | alesha-pro + `#8778` | On | SH9 MoE kernels; before `#8778` they cost `~3%` on `UD-IQ3_XXS`, after `#8778`'s rework `SH9=1` wins, so I turn them on |
+| `STRATA_Q8_V70`, `STRATA_MMVQ_IL_86Q`, `STRATA_ATTN_PF`, `STRATA_HC_Q8_UP32`, `STRATA_UC_SWZ` | PR `#8778` | Off | Opt-in bit-exact `sm_86` kernel switches (+2.8% decode, +2.3% cold prefill on `UD-IQ3_XXS`) |
 | `STRATA_GDN_SPLIT=16` | alesha-pro (`#8311`) | Auto | Batched GDN QFUSE group split |
 | `--lookup-max-t 64` | Upstream | `16` | Let SuffixDrafter fill the 64-row verify window (needs a `-DSTRATA_WINDOW_MAX_T=64` build) |
 | `--qsa-photon` | PR `#8511` | Off | PHOTON-Hopfield Zero-Drop QSA residual for >64K long context (shrinks chunk size under tight VRAM) |
@@ -158,31 +159,35 @@ Cherry-picked from [@alesha-pro](https://github.com/alesha-pro)'s `sm_86` fork. 
 
 ### Exact Flags Active on My RTX 3090 Setup
 - **Qwen4 Gaming (`:8084`, 64K, 9 GB reserve, Loop ON + DFlash2 + Knapsack):**
-  - **ON:** `STRATA_DF2_HEAD=native`, `STRATA_TOOL_ORDER=1`, `STRATA_HC_BF16TC=1`, `STRATA_CPU_GOVERNOR=1`, Knapsack profile (`expert-profile-q4-knapsack-loop.bin`), `--draft-tap block-input --spec 7 --draft-conf 0.5`, plus Wave A tuning: `STRATA_DF2_ATTN_MODE=noncausal`, `STRATA_MOE_SH9=0`, `STRATA_GDN_SPLIT=16`, `--lookup-max-t 64`.
+  - **ON:** `STRATA_DF2_HEAD=native`, `STRATA_TOOL_ORDER=1`, `STRATA_HC_BF16TC=1`, `STRATA_CPU_GOVERNOR=1`, Knapsack profile (`expert-profile-q4-knapsack-loop.bin`), `--draft-tap block-input --spec 7 --draft-conf 0.5`, Wave A tuning (`STRATA_DF2_ATTN_MODE=noncausal`, `STRATA_GDN_SPLIT=16`, `--lookup-max-t 64`), and the six `#8778` switches (`STRATA_MOE_SH9=1`, `STRATA_Q8_V70=1`, `STRATA_MMVQ_IL_86Q=1`, `STRATA_ATTN_PF=1`, `STRATA_HC_Q8_UP32=1`, `STRATA_UC_SWZ=1`).
 - **Qwen4 Full-VRAM (`:8085`, 256K, Loop ON + DFlash2 + Knapsack):**
-  - **ON:** `STRATA_DF2_HEAD=native`, `STRATA_TOOL_ORDER=1`, `STRATA_HC_BF16TC=1`, Knapsack profile, `--draft-tap block-input --spec 7 --draft-conf 0.35`, plus Wave A tuning: `STRATA_DF2_ATTN_MODE=noncausal`, `STRATA_MOE_SH9=0`, `STRATA_GDN_SPLIT=16`, `--lookup-max-t 64`.
+  - **ON:** `STRATA_DF2_HEAD=native`, `STRATA_TOOL_ORDER=1`, `STRATA_HC_BF16TC=1`, Knapsack profile, `--draft-tap block-input --spec 7 --draft-conf 0.35`, Wave A tuning, and the six `#8778` switches.
   - **OFF:** `STRATA_CPU_GOVERNOR` (100% of all `10,240/10,240` experts sit in 24 GB VRAM, so the CPU expert pool does zero decode work).
 - **Qwen4 Full-VRAM Turbo (`:8085`, 256K, Loop OFF + DFlash2 + Knapsack):**
-  - **ON:** Exact same flags (`STRATA_DF2_HEAD=native`, `STRATA_TOOL_ORDER=1`, `STRATA_HC_BF16TC=1`) and **Knapsack profile** as Full-VRAM, plus the same Wave A tuning, with Loop 2-pass disabled for ~285 tok/s plain decode and ~715 tok/s code-edit bursts.
+  - **ON:** Exact same flags, Knapsack profile, Wave A tuning, and `#8778` switches as Full-VRAM, with Loop 2-pass disabled for ~289 tok/s plain decode and ~882 tok/s code-edit bursts.
 - **Flash-Next `IQ1_M` (`:8080`, 256K, DFlash2):**
-  - **ON:** `STRATA_L3_PF=1`, `STRATA_TOOL_ORDER=1`, `STRATA_HC_BF16TC=1`, `STRATA_RESIDENT_HEADROOM_GIB=5`, upstream calibrated `expert-profile-coder.bin`.
+  - **ON:** `STRATA_L3_PF=1`, `STRATA_TOOL_ORDER=1`, `STRATA_HC_BF16TC=1`, `STRATA_SPEC_FIXED=1`, `STRATA_RESIDENT_HEADROOM_GIB=5`, upstream calibrated `expert-profile-coder.bin`.
   - **OFF (important!):** `STRATA_CPU_GOVERNOR` — Flash-Next runs `48%` of experts on CPU across 48 layers; enabling the `50 us` spin-cap governor cost `-15.1%` decode (`76.2 -> 64.7 tok/s`), so keep it **OFF** on Flash-Next.
 - **Kept opt-in across all profiles:** `STRATA_ANSWER_TEMP` (lets OpenCode/client control temperature; measured on Turbo: no accuracy or answer-speed gain, findings §13a), `reasoning_loop_recovery` (measured: no gain, and `"stop"` would cut correct answers, §13a), `--qsa-photon` (measured `-25%` prefill on Gaming due to `4096 -> 2048` chunk shrink), `STRATA_LOOP_MTP=1` (Loop + DFlash2 is faster and uses less VRAM).
 
 ---
 
-## Benchmarks (Windows 11, RTX 3090 24 GB `sm_86`, Ryzen 7 5800X3D AVX2, 32 GB RAM, CUDA `13.5.37`)
+## Benchmarks (Windows 11, RTX 3090 24 GB `sm_86` @ 250 W, Ryzen 7 5800X3D AVX2, 32 GB RAM, CUDA `13.5.37`)
 
-### Throughput (`3.8K` Code Prompt)
-| Profile | Build & Active Stack | Load | Prefill (`pp`) | TTFT | Decode (`tg`) | Peak VRAM |
+### Current Status — All Shipped Profiles (2026-12-09, `v0.2.29` + `#8778`, 250 W)
+Measured back to back on an idle PC with the same harness (`Run-BaselineAB.py` 3x 3.8K "LRU cache with TTL expiry" code decode, 2x code-edit decode, 2x ~11.4K cold prefill + `Run-QualityEval.py` 8-tool / 8-intel 16-task eval). `0` JSON errors and `0` leaked XML across all rows.
+
+| Profile | Build & Active Stack | Decode (`tg`) | Code-Edit Decode | Cold Prefill (`pp`) | Peak VRAM | 16-Task Eval (Tool / Intel) |
 | :--- | :--- | :---: | :---: | :---: | :---: | :---: |
-| **Qwen4 Gaming (`:8084`, 64K, 15 GB reserve)** | Stock `0.1.74` · Loop ON · No Draft | `27.1 s` | `1,437.2 tok/s` | `2.675 s` | `65.2 tok/s` | `9,516 MiB` |
-| **Qwen4 Gaming (`:8084`, 64K, 15 GB reserve)** | **Dangerous Strata** · CUDA 13.5 · Loop ON · DFlash2 · Knapsack · HC/KV · Gov ON | `27.1 s` | **`2,470.3 tok/s`** (+71.9%) | **`1.552 s`** | **`118.4 tok/s`** (+81.6%) | `9,704 MiB` |
-| **Qwen4 Full-VRAM (`:8085`, 256K)** | Stock `0.1.74` · Loop ON · No Draft | `21.1 s` | `1,637.5 tok/s` | `2.341 s` | `98.7 tok/s` | `22,774 MiB` |
-| **Qwen4 Full-VRAM (`:8085`, 256K)** | **Dangerous Strata** · CUDA 13.5 · Loop ON · DFlash2 · Knapsack · HC/KV · Gov OFF | `21.1 s` | **`2,621.3 tok/s`** (+60.1%) | **`1.463 s`** | **`181.7 tok/s`** (+84.1%) | `23,450 MiB` |
-| **Qwen4 Full-VRAM Turbo (`:8085`, 256K)** | **Dangerous Strata** · CUDA 13.5 · Loop OFF · DFlash2 · Knapsack · HC/KV · Gov OFF | `21.1 s` | **`3,562.6 tok/s`** (+117.6%) | **`1.076 s`** | **`297.6 tok/s`** (+201.5%) | `22,484 MiB` |
-| **Flash-Next `IQ1_M` (`:8080`, 256K)** | Stock `0.1.70` · DFlash2 | `36.1 s` | `1,956.2 tok/s` | `1.969 s` | `70.0 tok/s` | `22,434 MiB` |
-| **Flash-Next `IQ1_M` (`:8080`, 256K)** | **Dangerous Strata** · CUDA 13.5 · DFlash2 · HC/KV · Headroom 5 GiB · Gov OFF | `36.1 s` | **`1,975.7 tok/s`** (+1.0%) | **`1.950 s`** | **`77.8 tok/s`** (+11.1%) | `22,580 MiB` |
+| **Qwen4 Gaming (`:8084`, 64K, 15 GB reserve)** | Stock `0.1.74` · Loop ON · No Draft *(historical baseline)* | `65.2 tok/s` | — | `1,437.2 tok/s` | `9,516 MiB` | `14/16` (`7/8` · `7/8`) |
+| **Qwen4 Gaming (`:8084`, 64K, 9 GB reserve)** | **Dangerous Strata** `v0.2.29` · Loop ON · DFlash2 · `#8778` · Gov ON | **`194.4 tok/s`** | **`720.1 tok/s`** | **`2,947.9 tok/s`** | `15,374 MiB` | **`16/16`** (`8/8` · `8/8`) |
+| **Qwen4 Full-VRAM (`:8085`, 256K)** | Stock `0.1.74` · Loop ON · No Draft *(historical baseline)* | `98.7 tok/s` | — | `1,637.5 tok/s` | `22,774 MiB` | — |
+| **Qwen4 Full-VRAM (`:8085`, 256K)** | **Dangerous Strata** `v0.2.29` · Loop ON · DFlash2 · `#8778` · Gov OFF | **`195.3 tok/s`** | **`741.8 tok/s`** | **`3,001.5 tok/s`** | `22,564 MiB` | **`16/16`** (`8/8` · `8/8`) |
+| **Qwen4 Full-VRAM Turbo (`:8085`, 256K)** | **Dangerous Strata** `v0.2.29` · Loop OFF · DFlash2 · `#8778` · Gov OFF | **`289.2 tok/s`** | **`882.1 tok/s`** | **`4,460.6 tok/s`** | `21,324 MiB` | **`16/16`** (`8/8` · `8/8`) |
+| **Flash-Next `IQ1_M` (`:8080`, 256K)** | Stock `0.1.70` · DFlash2 *(historical baseline)* | `70.0 tok/s` | — | `1,956.2 tok/s` | `22,434 MiB` | `14/16` (`7/8` · `7/8`) |
+| **Flash-Next `IQ1_M` (`:8080`, 256K)** | **Dangerous Strata** `v0.2.29` · DFlash2 · `SPEC_FIXED=1` · Headroom 5 GiB · Gov OFF | **`105.5 tok/s`** | **`161.4 tok/s`** | **`2,171.6 tok/s`** | `22,034 MiB` | **`15/16`** (`8/8` · `7/8`) |
+
+*(Note: During the 250 W Turbo run, `nvidia-smi` recorded median `1,395 MHz` SM clock, `9,501 MHz` memory clock, `247.8 W` power draw, and `SwPowerCap` only — no thermal throttling. Earlier `1,437–3,563 tok/s` throughput-table runs used a different 3.8K "Code only." prompt where DFlash2 accepted ~81% of drafts vs ~70% on the LRU prompt above.)*
 
 ### Wave A+B A/B (`3.8K` code prompt + code-edit probe, same harness, Turbo, Loop OFF)
 The table above used a different 3.8K prompt (ending "Code only.", where DFlash2 accepts ~81% of drafts), so its decode numbers are higher and not comparable with this table. This one uses the "LRU cache with TTL expiry" prompt (~70% acceptance) and runs every binary on it back to back. On this prompt the old binary did 271–275 tok/s, not 297.6. Full detail in [docs/DANGEROUS_STRATA_FINDINGS.md](docs/DANGEROUS_STRATA_FINDINGS.md).
@@ -220,12 +225,21 @@ about 2% decode; with it on, the drafter acceptance changes with the text, so th
 
 | Model & Build | Peak VRAM | Tool (`8`) | Intel (`8`) | Total (`16`) | Avg Decode | 4.5K Needle `pp` | Turn-2 Tool TTFT |
 | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
-| **Qwen4 Gaming** · Stock `0.1.74` | `9.5 GB` | `7/8` | `7/8` | `14/16` | `72.6 tok/s` | `1,346.1 tok/s` | `0.664 s` |
-| **Qwen4 Gaming** · **Dangerous Strata** (CUDA 13.5 · Wave A+B · Wave D) | **`9.4 GB`** | **`8/8`** | **`8/8`** | **`16/16`** | **`90.7 tok/s`** | **`2,117.9 tok/s`** | **`0.273 s`** |
-| **Qwen4 Full-VRAM** · **Dangerous Strata** (Loop ON) | `23.9 GB` | **`8/8`** | **`8/8`** | **`16/16`** | `166.4 tok/s` | `2,526.1 tok/s` | `0.210 s` |
-| **Qwen4 Full-VRAM Turbo** · **Dangerous Strata** (Loop OFF) | `21.4 GB` | **`8/8`** | **`8/8`** | **`16/16`** | `242.2 tok/s` | `3,565.1 tok/s` | `0.161 s` |
+| **Qwen4 Gaming** · Stock `0.1.74` (15 GB reserve) | `9.5 GB` | `7/8` | `7/8` | `14/16` | `72.6 tok/s` | `1,346.1 tok/s` | `0.664 s` |
+| **Qwen4 Gaming** · **Dangerous Strata** `v0.2.29` (9 GB reserve, Loop ON) | `15.0 GB` | **`8/8`** | **`8/8`** | **`16/16`** | **`154.7 tok/s`** | **`2,495.8 tok/s`** | **`0.221 s`** |
+| **Qwen4 Full-VRAM** · **Dangerous Strata** `v0.2.29` (Loop ON) | `22.0 GB` | **`8/8`** | **`8/8`** | **`16/16`** | **`164.2 tok/s`** | **`2,621.6 tok/s`** | **`0.198 s`** |
+| **Qwen4 Full-VRAM Turbo** · **Dangerous Strata** `v0.2.29` (Loop OFF) | `20.8 GB` | **`8/8`** | **`8/8`** | **`16/16`** | **`263.8 tok/s`** | **`4,047.0 tok/s`** | **`0.149 s`** |
 | **Flash-Next `IQ1_M`** · Stock `0.1.70` | `22.4 GB` | `7/8` | `7/8` | `14/16` | `89.2 tok/s` | `1,958.5 tok/s` | `0.375 s` |
-| **Flash-Next `IQ1_M`** · **Dangerous Strata** (CUDA 13.5) | `22.8 GB` | **`8/8`** | `7/8` | `15/16` | `90.3 tok/s` | `1,985.0 tok/s` | `0.361 s` |
+| **Flash-Next `IQ1_M`** · **Dangerous Strata** `v0.2.29` (`SPEC_FIXED=1`) | `21.5 GB` | **`8/8`** | `7/8` | **`15/16`** | **`98.8 tok/s`** | **`2,009.6 tok/s`** | **`0.356 s`** |
+
+### Laptop SYCL Benchmarks (Windows 11, Intel Core Ultra 7 258V, Arc 140V iGPU, 32 GB Unified RAM, `UD-IQ3_XXS`)
+Measured on my Lunar Lake laptop (SYCL `v0.2.29` with my `#8639` PLE-gather fix, `#8920` discrete-only B60 MTP Q8 cache fix, and `#8930` SYCL Qwen4 DFlash2 TUI fix; 6-task laptop harness, `t2pp` prefill, `t1`/`t2`/`t4` decode):
+
+| Setup | Pass | Prefill (`t2pp`) | Decode (`t1` / `t2` / `t4`) | Draft Acceptance |
+| :--- | :---: | :---: | :---: | :---: |
+| **Upstream `v0.2.29` + `#8639` · MTP** *(before `#8920`)* | `6/6` | `314.9 tok/s` | `24.5 / 20.0 / 24.0 tok/s` | `28%` |
+| **`bleeding-edge` (`v0.2.29` + `#8920`) · MTP** | `6/6` | `323.2 tok/s` | `34.4 / 29.9 / 34.0 tok/s` | `58%` |
+| **Live `sycl-live` (`v0.2.29` + `#8639` + `#8930`) · DFlash2** | **`6/6`** | **`315.8–318.7 tok/s`** | **`41.7 / 36.1 / 43.4 tok/s`** | **`76%`** |
 
 ---
 
