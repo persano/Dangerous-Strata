@@ -35,6 +35,7 @@
 #include "strata/kernels/elementwise.hpp"
 #include "strata/kernels/fused_gr.hpp"
 #include "strata/kernels/cvec.hpp"
+#include "strata/kernels/lora.hpp"
 #include "strata/kernels/gr.hpp"
 #include "strata/kernels/kv_q4.hpp"
 #include "strata/kernels/kv_q8.hpp"
@@ -1349,6 +1350,7 @@ bool Verifier::record_window(int T, dpct::queue_ptr cs, std::string &err) {
                 stamp(l, 6, grp);
                 if (!g_qfuse()) native_quantize_q8_1(y_ + (size_t) tb * ZV, xq_, (int) ZV, n, cs);   // STRATA_QFUSE: done above
                 native_mmvq(wout->native_type, wout->native_data, xq_, bo_ + tb * N, (int) ZV, (int) N, n, cs);
+                strata::kernels::lora_apply(l, y_ + (size_t) tb * ZV, ZV, n, bo_ + tb * N, N, cs);
             } else {
                 // ======================= QSA =======================
                 const int64_t qi = qsa_idx[(size_t) l];
@@ -1387,6 +1389,8 @@ bool Verifier::record_window(int T, dpct::queue_ptr cs, std::string &err) {
                 stamp(l, 7, grp);
                 native_mmvq(wk->native_type, wk->native_data, xq_, kcur_ + tb * NKV * HD, (int) N, (int) (NKV * HD), n, cs);
                 native_mmvq(wv->native_type, wv->native_data, xq_, vcur_ + tb * NKV * HD, (int) N, (int) (NKV * HD), n, cs);
+                strata::kernels::lora_apply(strata::kernels::lora().slot(strata::kernels::LoraTarget::kAttnK, l), xm, N, n, kcur_ + tb * NKV * HD, NKV * HD, cs);
+                strata::kernels::lora_apply(strata::kernels::lora().slot(strata::kernels::LoraTarget::kAttnV, l), xm, N, n, vcur_ + tb * NKV * HD, NKV * HD, cs);
                 if (qb) norm_rope(kcur_ + tb * NKV * HD, wkn, (int) (n * NKV), (int) HD, pos_k + tb * NKV);
                 else for (int t = tb; t < te; ++t) norm_rope(kcur_ + t * NKV * HD, wkn, (int) NKV, (int) HD, pos_ + t * NH);
                 if (st.kv_rot) {   // K and V rotated before they are stored (kv_q4.hpp)
@@ -1462,6 +1466,7 @@ bool Verifier::record_window(int T, dpct::queue_ptr cs, std::string &err) {
                 stamp(l, 9, grp);
                 native_mmvq(wq->native_type, wq->native_data, xq_, qfull_ + tb * NH * 2 * HD, (int) N, (int) (NH * 2 * HD),
                             n, cs);
+                strata::kernels::lora_apply(strata::kernels::lora().slot(strata::kernels::LoraTarget::kAttnQ, l), xm, N, n, qfull_ + tb * NH * 2 * HD, NH * 2 * HD, cs);
                 if (qb) {
                     if (fuse_nr) {   // the q/gate split reads q straight out of the q|gate rows (stride 2 * HD)
                         native_qsa_rms_norm_rope(qfull_ + tb * NH * 2 * HD, (int) (2 * HD), (const float*) wqn->data,
@@ -1612,6 +1617,7 @@ bool Verifier::record_window(int T, dpct::queue_ptr cs, std::string &err) {
                 stamp(l, 14, grp);
                 native_quantize_q8_1(attn32_ + tb * NH * HD, xq_, (int) (NH * HD), n, cs);
                 native_mmvq(wo->native_type, wo->native_data, xq_, bo_ + tb * N, (int) (NH * HD), (int) N, n, cs);
+                strata::kernels::lora_apply(l, attn32_ + tb * NH * HD, NH * HD, n, bo_ + tb * N, N, cs);
             }
         } catch (const std::exception& e) {
             err = "verify layer " + std::to_string(l) + ": " + e.what();
@@ -2045,6 +2051,23 @@ bool Verifier::record_window(int T, dpct::queue_ptr cs, std::string &err) {
             } catch (const std::exception& e) {
                 err = std::string("verify head: ") + e.what();
                 return false;
+            }
+        }
+        {
+            const int64_t head_slot = strata::kernels::lora().slot(strata::kernels::LoraTarget::kHead);
+            if (strata::kernels::lora().covers(head_slot)) {
+                if (strata::kernels::lora().n_out[(size_t) head_slot] != n_vocab_) {
+                    err = "verify: the LoRA head adapter has " +
+                          std::to_string((long long) strata::kernels::lora().n_out[(size_t) head_slot]) +
+                          " rows, the head " + std::to_string((long long) n_vocab_);
+                    return false;
+                }
+                try {
+                    strata::kernels::lora_apply(head_slot, head_mixed_, N, T, head_logits_, n_vocab_, cs);
+                } catch (const std::exception& e) {
+                    err = std::string("verify head lora: ") + e.what();
+                    return false;
+                }
             }
         }
         // Greedy, the default, is recorded here as before (no extra launch or sync per window). A request that
