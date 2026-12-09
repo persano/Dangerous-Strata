@@ -11,9 +11,9 @@
 >   - **Laptop:** Windows 11 x64 · Intel Core Ultra 7 258V / Arc 140V iGPU (`lnl`, 32 GB Unified RAM) · Intel oneAPI `icx` + driver `32.0.101.9175` (70% Shared GPU Memory Override).
 >   - Other architectures (Turing `sm_75`, Ada/Blackwell, AVX-512, Linux, macOS Metal, AMD HIP) carry community PRs but are not fully tested by me.
 > - **Branches:**
->   - `bleeding-edge` *(default)* — synced to upstream **`v0.2.29`** (`3c18849d1`) with active fork patches on top.
->   - `main` — clean mirror of `Niko1221/Strata@main` (`209be8e61`, untouched).
->   - `backup/bleeding-edge-pre0176` — historical `0.1.75` snapshot.
+>   - `bleeding-edge` *(default)* — synced to upstream engine **`0.1.78`** (app `v0.2.29`, `3c18849d1`) with active fork patches on top.
+>   - `main` — clean mirror of `Niko1221/Strata@main` (engine `0.1.75`, `209be8e61`, untouched).
+>   - `backup/bleeding-edge-pre0176` — historical engine `0.1.75` snapshot.
 > - **Documentation:**
 >   - [**docs/DANGEROUS_STRATA_PATCHES.md**](docs/DANGEROUS_STRATA_PATCHES.md) — full external PR ledger (mainline-merged vs still open), sync timeline, and credits.
 >   - [**docs/PREVIOUS_RESULTS.md**](docs/PREVIOUS_RESULTS.md) — stock baselines, Wave A+B / LoRA A/B tables, and superseded SYCL/Vulkan setups.
@@ -21,7 +21,7 @@
 
 ---
 
-## Latest Results (2026-12-09, `v0.2.29` `bleeding-edge`)
+## Latest Results (2026-12-09, engine `0.1.78` / app `v0.2.29` `bleeding-edge`)
 
 ### Desktop — RTX 3090 24 GB (`sm_86` @ 250 W, Ryzen 7 5800X3D, CUDA `13.5.37`)
 Idle PC, `Run-BaselineAB.py` (3.8K LRU prompt + code-edit + ~11.4K cold prefill) and `Run-QualityEval.py` (8-tool / 8-intel greedy eval; `0` JSON errors, `0` leaked XML):
@@ -49,7 +49,7 @@ Loads llama.cpp-format LoRA GGUFs at startup (`tools/peft_lora_to_gguf.py` conve
 
 ---
 
-## What's Active on Top of Upstream `v0.2.29`
+## What's Active on Top of Upstream Engine `0.1.78` (App `v0.2.29`)
 
 - **CUDA `sm_86` & Speculation:** nentor's `#8778` kernel switches, `alesha-pro` Wave A (`SuffixDrafter` v5 + 64-row verify windows + batched GDN QFUSE + `w2_3090` GR), Knapsack `hits/MiB` profiling (`#8213`), `STRATA_HC_BF16TC=1`, Windows buffered PLE I/O, and standalone DFlash2 `head_native` with Loop ON.
 - **Intel Arc / Lunar Lake SYCL:** PLE-gather + `/fp:precise` fix (`#8639`), discrete-only B60 Q8 cache fix (`#8920`), SYCL DFlash2 TUI enablement (`#8930`), **DFlash2 BF16 KV ring** (`#9075`, `-50%` ring VRAM/BW, `+2.9–4.0%` decode), `fuse_head_gr` `mix_q8` fix, and **external LoRA** (`lora.dp.cpp`).

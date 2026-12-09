@@ -364,7 +364,7 @@ laptop agent's numbers; Round 5 I ran myself on the laptop over SSH.
 - Branch `sycl-iq3s-down-0176` (the IQ3 down kernels plus both fixes on `0.1.76`) matches the shipped build within
   noise, so the laptop stays on the shipped build for now; the branch is ready for a PR.
 
-### 13d. Arc 140V SYCL Rounds 6-10: upstream v0.2.29, MTP cache, DFlash2 (2026-12-08)
+### 13d. Arc 140V SYCL Rounds 6-10: upstream engine `0.1.78` (app `v0.2.29`), MTP cache, DFlash2 (2026-12-08)
 
 I ran these on the laptop over SSH: UD-IQ3_XXS, 32K, `k8v4`, the 6-task terminal harness, and two runs per arm. "Upstream"
 means upstream `main` `3c18849d1` (v0.2.29) plus the #8639 PLE fix, built with `STRATA_SYCL_AOT=lnl`. Acceptance is
@@ -594,9 +594,9 @@ Checks, all on the shipped launcher configs unless noted:
 So without `--lora` nothing changes, and an adapter costs 26 MiB of VRAM, about 2% decode when loaded and 4-5% on the Loop configs when on (Turbo ran faster with it on, from drafter acceptance).
 A Loop adapter and a regular LoRA stack: Loop's own per-pass deltas use `--loop-adapter`, and `--lora` adds on top.
 
-### 14e. Upstream v0.2.29 merge (`sync-0229`, 2026-12-09)
+### 14e. Upstream engine `0.1.78` (app `v0.2.29`) merge (`sync-0229`, 2026-12-09)
 
-I merged upstream `main` (`3c18849d1`, v0.2.29, including `#8873`) into `bleeding-edge` along with my two SYCL fixes (`#8914` / PR `#8920` and `#8915` / PR `#8930`).
+I merged upstream `main` (`3c18849d1`, engine `0.1.78` / app `v0.2.29`, including `#8873`) into `bleeding-edge` along with my two SYCL fixes (`#8914` / PR `#8920` and `#8915` / PR `#8930`).
 
 ABBA on an idle PC against the previous production binaries (3.8K code prompt, 2x cold prefill, 2x code-edit):
 
@@ -610,7 +610,7 @@ All five production launchers (Turbo, Gaming, Gaming-Loop, Full, Flash-Next) pas
 ### 14f. Bartowski IQ3_XXS, 250 W Rebench, Governor & `--loop-coda` (2026-12-09)
 
 - **Bartowski `Qwen4-35B-A3B-IQ3_XXS.gguf` (27.9 GB):** rejected before perplexity. `terminal/tools/qwen4_intake.py` classifies it as **CASE C (incompatible on all backends)**: 11 of 40 layers mix `ffn_gate_exps` and `ffn_up_exps` quant types (`IQ3_XXS/IQ4_XS` on 10 layers, `IQ4_XS/Q4_K` on layer 39), and Strata's fused gate/up expert kernels require matching types per layer (`iq_pack.py`: `layer 0: gate and up differ in type`). Deleted the Bartowski files; `UD-IQ3_XXS` stays the default.
-- **250 W full rebench (`logs/readme-rebench-20261209.json`, `v0.2.29` + `#8778`, DFlash2 active):**
+- **250 W full rebench (`logs/readme-rebench-20261209.json`, engine `0.1.78` + `#8778`, DFlash2 active):**
   - **Turbo (`:8085`, Loop OFF):** `289.2 tok/s` decode, `882.1` code-edit, `4,460.6` cold prefill, `21,324 MiB` VRAM, **`16/16`** (`8/8` tool, `8/8` intel, `263.8` avg decode, `4,047.0` 4.5K needle pp, `0.149 s` turn-2 TTFT).
   - **Full (`:8085`, Loop ON):** `195.3 tok/s` decode, `741.8` code-edit, `3,001.5` cold prefill, `22,564 MiB` VRAM, **`16/16`** (`164.2` avg decode, `2,621.6` needle pp, `0.198 s` turn-2 TTFT).
   - **Gaming (`:8084`, 9 GB reserve, Loop ON, Gov ON):** `194.4 tok/s` decode, `720.1` code-edit, `2,947.9` cold prefill, `15,374 MiB` VRAM, **`16/16`** (`154.7` avg decode, `2,495.8` needle pp, `0.221 s` turn-2 TTFT). Gaming retains `99.5%` of Full's decode while freeing `7.2 GiB` VRAM.

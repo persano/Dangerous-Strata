@@ -8,12 +8,14 @@ All core engine architecture and almost every optimization below comes from [**@
 
 ## Upstream Sync Timeline
 
-| Date | Upstream Base | Notes |
-| :--- | :--- | :--- |
-| `2026-12-06` | `0.1.75` (`209be8e61`) | Initial `bleeding-edge` stack (32 open PRs + `alesha-pro` Wave A + local patches). Kept as `backup/bleeding-edge-pre0176`. |
-| `2026-12-07` | `0.1.76` | Rebased onto `0.1.76`; absorbed the first mainline wave (`#8211`/`#8341`, `#8365`, `#8401`, `#8415`, `#8467`, `#8480`, `#8275`, `#8464`, `#8469`, `#8473`). Dropped `#8323` (`STRATA_KV_SHORT_FAST` flat). |
-| `2026-12-08` | `0.1.77` | Synced `0.1.77`, added `#8778` `sm_86` kernel switches and runtime LoRA (`#3267` + `agrogov#4` + `rik150188#1`). |
-| `2026-12-09` | `v0.2.29` (`3c18849d1`) | Synced `v0.2.29` (`#8873` + upstream SYCL/Windows/kernel wave); added my SYCL/TUI PRs (`#8639`, `#8920`, `#8930`, `#9008`, `#9075`) and ported external LoRA to SYCL. |
+*(Engine versions come from `engine/CMakeLists.txt`; product/app release versions come from `terminal/strata_cli/__init__.py`.)*
+
+| Date | Upstream Engine | App Release | Notes |
+| :--- | :---: | :---: | :--- |
+| `2026-12-06` | `0.1.75` (`209be8e61`) | `v0.2.28` | Initial `bleeding-edge` stack (32 open PRs + `alesha-pro` Wave A + local patches). Kept as `backup/bleeding-edge-pre0176`. |
+| `2026-12-07` | `0.1.76` | `v0.2.28` | Rebased onto engine `0.1.76`; absorbed the first mainline wave (`#8211`/`#8341`, `#8365`, `#8401`, `#8415`, `#8467`, `#8480`, `#8275`, `#8464`, `#8469`, `#8473`). Dropped `#8323` (`STRATA_KV_SHORT_FAST` flat). |
+| `2026-12-08` | `0.1.77` | `v0.2.29` | Synced engine `0.1.77`, added `#8778` `sm_86` kernel switches and runtime LoRA (`#3267` + `agrogov#4` + `rik150188#1`). |
+| `2026-12-09` | `0.1.78` (`3c18849d1`) | `v0.2.29` | Synced engine `0.1.78` (`#8873` + upstream SYCL/Windows/kernel wave); added my SYCL/TUI PRs (`#8639`, `#8920`, `#8930`, `#9008`, `#9075`) and ported external LoRA to SYCL. |
 
 ---
 
@@ -21,28 +23,28 @@ All core engine architecture and almost every optimization below comes from [**@
 
 These external PRs were merged into Dangerous Strata early and subsequently closed/absorbed into `Niko1221/Strata@main` (checked against GitHub on `2026-12-09`):
 
-| PR | Author | Merged Into Fork | Closed Upstream | Synced in Fork | What It Brought |
+| PR | Author | Merged Into Fork (Engine) | Closed Upstream | Synced in Fork (Engine) | What It Brought |
 | :--- | :--- | :---: | :---: | :---: | :--- |
-| [#4712](https://github.com/Niko1221/Strata/pull/4712) | [@yangweijie](https://github.com/yangweijie) | `0.1.75` (2026-12-06) | `2026-12-08` | `v0.2.29` (2026-12-09) | Windows Intel Arc / iGPU shared-memory DXGI budget, `spin_waits_must_complete`, Win32 MSVC guards. |
-| [#8159](https://github.com/Niko1221/Strata/pull/8159) | [@safzanpirani](https://github.com/safzanpirani) | `0.1.75` (2026-12-06) | `2026-12-08` | `v0.2.29` (2026-12-09) | Opt-in `STRATA_HC_BF16TC=1` (2.3x faster BF16 HC read on `sm_80+`) & `dense_i8_tc` shape gate. |
+| [#4712](https://github.com/Niko1221/Strata/pull/4712) | [@yangweijie](https://github.com/yangweijie) | `0.1.75` (2026-12-06) | `2026-12-08` | `0.1.78` (2026-12-09) | Windows Intel Arc / iGPU shared-memory DXGI budget, `spin_waits_must_complete`, Win32 MSVC guards. |
+| [#8159](https://github.com/Niko1221/Strata/pull/8159) | [@safzanpirani](https://github.com/safzanpirani) | `0.1.75` (2026-12-06) | `2026-12-08` | `0.1.78` (2026-12-09) | Opt-in `STRATA_HC_BF16TC=1` (2.3x faster BF16 HC read on `sm_80+`) & `dense_i8_tc` shape gate. |
 | [#8275](https://github.com/Niko1221/Strata/pull/8275) | [@DamirLukina88](https://github.com/DamirLukina88) | `0.1.75` (2026-12-06) | `2026-12-07` | `0.1.76` (2026-12-07) | Fix `--serve` race where a `STOP` right after `GEN` could be lost. |
-| [#8316](https://github.com/Niko1221/Strata/pull/8316) | [@unixyo](https://github.com/unixyo) | `0.1.75` (2026-12-06) | `2026-12-08` | `v0.2.29` (2026-12-09) | Opt-in adaptive expert-cache tiering (`STRATA_ADAPT_SEED`, `ACROSS`, `SATBOOST`). |
+| [#8316](https://github.com/Niko1221/Strata/pull/8316) | [@unixyo](https://github.com/unixyo) | `0.1.75` (2026-12-06) | `2026-12-08` | `0.1.78` (2026-12-09) | Opt-in adaptive expert-cache tiering (`STRATA_ADAPT_SEED`, `ACROSS`, `SATBOOST`). |
 | [#8323](https://github.com/Niko1221/Strata/pull/8323) | [@unixyo](https://github.com/unixyo) | `0.1.75` (2026-12-06) | `2026-12-08` | Dropped on `0.1.76` | `STRATA_KV_SHORT_FAST` (measured flat: `280.1` vs `280.9 tok/s`). |
 | [#8341](https://github.com/Niko1221/Strata/pull/8341) | [@nentor](https://github.com/nentor) | `0.1.75` (2026-12-06) | `2026-12-07` | `0.1.76` (2026-12-07) | Core `sm_86` Qwen4 speedups (covered upstream by `#8211`). |
 | [#8365](https://github.com/Niko1221/Strata/pull/8365) | [@cobra91](https://github.com/cobra91) | `0.1.75` (2026-12-06) | `2026-12-07` | `0.1.76` (2026-12-07) | CUDA `IQ1_S`/`IQ1_M` in `STRATA_D_FMTS`. |
 | [#8401](https://github.com/Niko1221/Strata/pull/8401) | [@cobra91](https://github.com/cobra91) | `0.1.75` (2026-12-06) | `2026-12-07` | `0.1.76` (2026-12-07) | Fused signed IQ down projections (`moe_fused_iq.cu`). |
 | [#8415](https://github.com/Niko1221/Strata/pull/8415) | [@cobra91](https://github.com/cobra91) | `0.1.75` (2026-12-06) | `2026-12-07` | `0.1.76` (2026-12-07) | Auto-enable per-layer ExpertCache without `--expert-profile`. |
-| [#8456](https://github.com/Niko1221/Strata/pull/8456) | [@xxPetrouchkaxx](https://github.com/xxPetrouchkaxx) | `0.1.75` (2026-12-06) | `2026-12-08` | `v0.2.29` (2026-12-09) | Windows OS file-cache buffered PLE table reads. |
+| [#8456](https://github.com/Niko1221/Strata/pull/8456) | [@xxPetrouchkaxx](https://github.com/xxPetrouchkaxx) | `0.1.75` (2026-12-06) | `2026-12-08` | `0.1.78` (2026-12-09) | Windows OS file-cache buffered PLE table reads. |
 | [#8464](https://github.com/Niko1221/Strata/pull/8464) | [@MarrasFederico](https://github.com/MarrasFederico) | `0.1.75` (2026-12-06) | `2026-12-07` | `0.1.76` (2026-12-07) | Keep Loop enabled under aliases for known Qwen4 files. |
 | [#8467](https://github.com/Niko1221/Strata/pull/8467) | [@MarrasFederico](https://github.com/MarrasFederico) | `0.1.75` (2026-12-06) | `2026-12-07` | `0.1.76` (2026-12-07) | Fit Qwen4 GDN chunk tiles in Turing (`sm_75`) shared memory. |
 | [#8469](https://github.com/Niko1221/Strata/pull/8469) | [@AIandI0x1](https://github.com/AIandI0x1) | `0.1.75` (2026-12-06) | `2026-12-07` | `0.1.76` (2026-12-07) | Stop Qwen4 launcher from dropping engine drafting flags. |
 | [#8473](https://github.com/Niko1221/Strata/pull/8473) | [@lucasezer](https://github.com/lucasezer) | `0.1.75` (2026-12-06) | `2026-12-07` | `0.1.76` (2026-12-07) | INT8 prompt kernels for i-quant down projections (`IQ2_XXS`..`IQ3_S`, `IQ4_XS`). |
 | [#8480](https://github.com/Niko1221/Strata/pull/8480) | [@osnoser1](https://github.com/osnoser1) | `0.1.75` (2026-12-06) | `2026-12-07` | `0.1.76` (2026-12-07) | Allow `--prefill-head-alias` with `--draft dflash2`. |
-| [#8484](https://github.com/Niko1221/Strata/pull/8484) | [@Archmonger](https://github.com/Archmonger) | `0.1.75` (2026-12-06) | `2026-12-08` | `v0.2.29` (2026-12-09) | SYCL DFlash2 geometry parameterized for Qwen4 `q4_lite`. |
-| [#8515](https://github.com/Niko1221/Strata/pull/8515) | [@osnoser1](https://github.com/osnoser1) | `0.1.75` (2026-12-06) | `2026-12-09` | `v0.2.29` (2026-12-09) | Bit-exact AVX-512 `iq512x_rows` for `nt=1` `IQ2`/`IQ3` gate/up (unlocks AMD Zen 5). |
-| [#8517](https://github.com/Niko1221/Strata/pull/8517) | [@osnoser1](https://github.com/osnoser1) | `0.1.75` (2026-12-06) | `2026-12-08` | `v0.2.29` (2026-12-09) | CUDA SWAR sign negation for `IQ3_S`/`IQ3_XXS` (carried on top of `0.1.76+`). |
-| [#8518](https://github.com/Niko1221/Strata/pull/8518) | [@osnoser1](https://github.com/osnoser1) | `0.1.75` (2026-12-06) | `2026-12-08` | `v0.2.29` (2026-12-09) | CUDA fused `IQ1_M` gate/up prefill kernel and `cp.async` staging for `IQ1_M`/`IQ2_*`. |
-| [#8603](https://github.com/Niko1221/Strata/pull/8603) | [@MoFaye](https://github.com/MoFaye) | `0.1.75` (2026-12-06) | `2026-12-08` | `v0.2.29` (2026-12-09) | `IQ4_XS` S27 gate/up, opt-in `STRATA_Q4_GU_RPW`, skip dead SwiGLU store. |
+| [#8484](https://github.com/Niko1221/Strata/pull/8484) | [@Archmonger](https://github.com/Archmonger) | `0.1.75` (2026-12-06) | `2026-12-08` | `0.1.78` (2026-12-09) | SYCL DFlash2 geometry parameterized for Qwen4 `q4_lite`. |
+| [#8515](https://github.com/Niko1221/Strata/pull/8515) | [@osnoser1](https://github.com/osnoser1) | `0.1.75` (2026-12-06) | `2026-12-09` | `0.1.78` (2026-12-09) | Bit-exact AVX-512 `iq512x_rows` for `nt=1` `IQ2`/`IQ3` gate/up (unlocks AMD Zen 5). |
+| [#8517](https://github.com/Niko1221/Strata/pull/8517) | [@osnoser1](https://github.com/osnoser1) | `0.1.75` (2026-12-06) | `2026-12-08` | `0.1.78` (2026-12-09) | CUDA SWAR sign negation for `IQ3_S`/`IQ3_XXS` (carried on top of `0.1.76+`). |
+| [#8518](https://github.com/Niko1221/Strata/pull/8518) | [@osnoser1](https://github.com/osnoser1) | `0.1.75` (2026-12-06) | `2026-12-08` | `0.1.78` (2026-12-09) | CUDA fused `IQ1_M` gate/up prefill kernel and `cp.async` staging for `IQ1_M`/`IQ2_*`. |
+| [#8603](https://github.com/Niko1221/Strata/pull/8603) | [@MoFaye](https://github.com/MoFaye) | `0.1.75` (2026-12-06) | `2026-12-08` | `0.1.78` (2026-12-09) | `IQ4_XS` S27 gate/up, opt-in `STRATA_Q4_GU_RPW`, skip dead SwiGLU store. |
 
 ---
 
