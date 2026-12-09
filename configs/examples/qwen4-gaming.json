@@ -54,7 +54,6 @@
   },
   "effort": "high",
   "thinking": "on",
-  "qwen4_mtp_mode": "off",
   "env": {
     "STRATA_DF2_HEAD": "native",
     "STRATA_CPU_GOVERNOR": "1",

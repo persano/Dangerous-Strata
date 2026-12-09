@@ -594,6 +594,19 @@ Checks, all on the shipped launcher configs unless noted:
 So without `--lora` nothing changes, and an adapter costs 26 MiB of VRAM, about 2% decode when loaded and 4-5% on the Loop configs when on (Turbo ran faster with it on, from drafter acceptance).
 A Loop adapter and a regular LoRA stack: Loop's own per-pass deltas use `--loop-adapter`, and `--lora` adds on top.
 
+### 14e. Upstream v0.2.29 merge (`sync-0229`, 2026-12-09)
+
+I merged upstream `main` (`3c18849d1`, v0.2.29, including `#8873`) into `bleeding-edge` along with my two SYCL fixes (`#8914` / PR `#8920` and `#8915` / PR `#8930`).
+
+ABBA on an idle PC against the previous production binaries (3.8K code prompt, 2x cold prefill, 2x code-edit):
+
+- **Turbo (`q4_lite`, DFlash2 active, `--spec 7`):** decode `287.0` vs `287.5 tok/s` (-0.2%, noise), code-edit `877.4` vs `878.7 tok/s`, cold prefill `4,435` vs `4,496 tok/s`, VRAM `21,324 MiB` (identical).
+- **Flash-Next (`main`, `STRATA_SPEC_FIXED=1`):** decode `96.2` vs `93.9 tok/s` (+2.5%), code-edit `150.4` vs `148.5 tok/s` (+1.3%), cold prefill `2,163` vs `2,156 tok/s`, VRAM `22,293 MiB` (identical).
+- **Config bug caught during testing:** upstream `0.1.77` (`a2234385e`) made `draft_layer_off(cfg)` in `terminal/serve/qwen4_kind.py` strip `--draft dflash2` and force `--spec 2` whenever `"qwen4_mtp_mode": "off"` is present, even after `server.py` printed `drafting: DFlash2 alone`. Removing the stale `"qwen4_mtp_mode": "off"` key from my four Qwen4 configs restored DFlash2 (Turbo `155 -> 287 tok/s`, Full `90 -> ~192 tok/s`).
+- **Laptop (Arc 140V, SYCL MTP, r14):** 6/6, `34.4 / 29.9 / 34.0 tok/s`, 58% acceptance (same as r11, confirming `#8914` survived the merge).
+
+All five production launchers (Turbo, Gaming, Gaming-Loop, Full, Flash-Next) passed live smoke tests on the new binaries (`bin\q4_lite`, `bin\main`; rollback in `*.bak-20261209`).
+
 ## Final quality check (shipped configs, 16-task eval, greedy)
 
 | Profile | Tool | Reasoning | Total | Avg decode | 4.5K needle prefill | Turn-2 tool TTFT |
