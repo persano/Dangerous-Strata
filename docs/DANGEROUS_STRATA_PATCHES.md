@@ -15,7 +15,7 @@ All core engine architecture and almost every optimization below comes from [**@
 | `2026-12-06` | `0.1.75` (`209be8e61`) | `v0.2.28` | Initial `bleeding-edge` stack (32 open PRs + `alesha-pro` Wave A + local patches). Kept as `backup/bleeding-edge-pre0176`. |
 | `2026-12-07` | `0.1.76` | `v0.2.28` | Rebased onto engine `0.1.76`; absorbed the first mainline wave (`#8211`/`#8341`, `#8365`, `#8401`, `#8415`, `#8467`, `#8480`, `#8275`, `#8464`, `#8469`, `#8473`). Dropped `#8323` (`STRATA_KV_SHORT_FAST` flat). |
 | `2026-12-08` | `0.1.77` | `v0.2.29` | Synced engine `0.1.77`, added `#8778` `sm_86` kernel switches and runtime LoRA (`#3267` + `agrogov#4` + `rik150188#1`). |
-| `2026-12-09` | `0.1.78` (`3c18849d1`) | `v0.2.29` | Synced engine `0.1.78` (`#8873` + upstream SYCL/Windows/kernel wave); added my SYCL/TUI PRs (`#8639`, `#8920`, `#8930`, `#9008`, `#9075`) and ported external LoRA to SYCL. |
+| `2026-12-09` | `0.1.78` (`3c18849d1`) | `v0.2.29` | Synced engine `0.1.78` (`#8873` + upstream SYCL/Windows/kernel wave); added my SYCL/TUI PRs (`#8639`, `#8920`, `#8930`, `#9008`, `#9075`), ported external LoRA to SYCL, and merged Wave E+E2 CUDA PRs (`#9067`..`#9095`) + Stager CPU governor (`2ec7e3210` / `f880b1a70`) + SYCL Xe2 SIMD16 (`967a4b967`). |
 
 ---
 
@@ -50,7 +50,7 @@ These external PRs were merged into Dangerous Strata early and subsequently clos
 
 ## External PRs Still Open Upstream (Carried on `bleeding-edge`)
 
-### Engine PRs (15)
+### Engine PRs (24)
 | PR | Author | What It Brings |
 | :--- | :--- | :--- |
 | [#3267](https://github.com/Niko1221/Strata/pull/3267) / [#9065](https://github.com/Niko1221/Strata/pull/9065) | [@agrogov](https://github.com/agrogov), [@rik150188](https://github.com/rik150188), [@stdray](https://github.com/stdray), me | Runtime LoRA (`--lora` / `--lora-scaled`) on `ssm_out`, QSA `attn_q/k/v/o`, `output.weight`, MTP/DFlash2 draft heads + `tools/peft_lora_to_gguf.py` (ported to SYCL on this fork). |
@@ -69,6 +69,15 @@ These external PRs were merged into Dangerous Strata early and subsequently clos
 | [#8570](https://github.com/Niko1221/Strata/pull/8570) | [@syiol](https://github.com/syiol) | Fix native expert dispatch in fused multi-slot MTP drafting. |
 | [#8633](https://github.com/Niko1221/Strata/pull/8633) | [@PixelDroid19](https://github.com/PixelDroid19) | Plain SYCL decode without drafter runs 1 token/round. |
 | [#8778](https://github.com/Niko1221/Strata/pull/8778) | [@nentor](https://github.com/nentor) | Six opt-in bit-exact `sm_86` kernel switches (`SH9`, `Q8_V70`, `MMVQ_IL_86Q`, `ATTN_PF`, `HC_Q8_UP32`, `UC_SWZ`). |
+| [#9067](https://github.com/Niko1221/Strata/pull/9067) | [@MEsfits](https://github.com/MEsfits) | DFlash2 read gathered taps in deferred draft and `--draft auto` paths. |
+| [#9069](https://github.com/Niko1221/Strata/pull/9069) | [@zacharyblasczyk](https://github.com/zacharyblasczyk) | Opt-in 0-ULP 16B SoA LDG.128 HC Q8_0 decode (`STRATA_HC_SOA128`; rejected on 3090). |
+| [#9072](https://github.com/Niko1221/Strata/pull/9072) | [@osnoser1](https://github.com/osnoser1) | `spec/draft_policy` probe unmeasured wider lookup sizes. |
+| [#9073](https://github.com/Niko1221/Strata/pull/9073) | [@osnoser1](https://github.com/osnoser1) | `prefill/moe_fused_iq` register-lean `cur_slot` loop on `sm_80+`. |
+| [#9077](https://github.com/Niko1221/Strata/pull/9077) | [@zacharyblasczyk](https://github.com/zacharyblasczyk) | Opt-in 0-ULP zero-spill GDN pipeline for T=7/8 (`STRATA_GDN_PIPE_T8`). |
+| [#9081](https://github.com/Niko1221/Strata/pull/9081) | [@zacharyblasczyk](https://github.com/zacharyblasczyk) | Opt-in zero-VRAM R16 residual, `gr_upmix_r16` & DM16 combine (`STRATA_PF_R16`, `STRATA_PF_DM16`). |
+| [#9092](https://github.com/Niko1221/Strata/pull/9092) | [@zacharyblasczyk](https://github.com/zacharyblasczyk) | Opt-in `STRATA_CUDA_STACK_BYTES` device stack limit (`-92 MiB` VRAM on 3090). |
+| [#9094](https://github.com/Niko1221/Strata/pull/9094) | [@macintog](https://github.com/macintog) | Reuse loop adapter prefill cuBLAS handle (`-32 MiB` VRAM). |
+| [#9095](https://github.com/Niko1221/Strata/pull/9095) | [@macintog](https://github.com/macintog) | Reduce prefill memory for two-pass and dual-coda loop adapters. |
 
 ### Frontend & Tool-Parser PRs (4)
 | PR | Author | What It Brings |

@@ -626,6 +626,31 @@ All five production launchers (Turbo, Gaming, Gaming-Loop, Full, Flash-Next) pas
   - Ported **external LoRA** (`--lora` / `--lora-scaled` in `engine/sycl/src/kernels/cuda/lora.dp.cpp` + `layer.cpp`/`verify.cpp`/`mtp.cpp`/`dflash2.cpp`/`prefill.cpp`/`generate.cpp`) + `fuse_head_gr` `mix_q8` fix: verified `6/6` on `build-sycl-fork` (`base`: `41.0/37.5/42.0`, `14.24 GB` RSS; `--lora opencode-lora.gguf`: `6/6`, `26.3 MiB` VRAM, `39.5/38.8/41.1`, coherent output shift; `scale=0`: `6/6`, exact base token counts).
   - Ported **DFlash2 BF16 KV ring** (`df2_kv_ring_bf16` + `df2_attention_bf16`, `STRATA_DF2_KV_BF16=0` opt-out): A/B on `build-sycl-fork` (`20.2 MiB` vs `40.4 MiB`, identical output lengths) gained **`+3.0%` (`T2` `38.0` vs `36.9`), `+3.3%` (`T3a` `31.1` vs `30.1`), `+2.9%` (`T3b` `39.4` vs `38.3`), `+4.0%` (`T4` `42.1` vs `40.5`)**. Swapped laptop live launcher to `build-sycl-fork\strata.exe` (keeping `build-sycl-live` as rollback) and verified **`16/16`** live (`t3_turn2_ttft_s 1.179 s`, `37.1 tok/s` avg).
 
+### 14g. Wave E+E2, `sm_86` Unlocks (`329.3 -> 331.5 tok/s`), GPU-Unlock UEFI & Coding H2H (2026-12-10)
+
+- **Wave E+E2 (`2ec7e3210`, 9 CUDA PRs `#9067..#9095` + Stager CPU governor):**
+  - `STRATA_CUDA_STACK_BYTES=256` (`#9092`): `-92 MiB` VRAM on Turbo/Full, Flash-Next `107.2` (`+1.8%`) / `163.4` edit (`+2.2%`) / `-6 s` load.
+  - `STRATA_PF_R16=1 + STRATA_PF_DM16=1` (`#9081`): Full `215.5 tok/s` (`+1.6%`), `3,101.2` cold pp. (`STRATA_PF_FUSE_COMBINE_WRITE=1` broke Turbo edit `427.4` -> rejected.)
+  - `STRATA_HC_Q8/SOA128` (`#9069`) collapsed Turbo to `257.8` tg / `117` edit -> rejected.
+- **`sm_86` Unlock Pack & `quant_quality.py` PPL Bisect:**
+  - Unlocking `STRATA_NV8211=1` + `sm_120` bit-exact pack + `STRATA_QSA_PA_V3=2` + `STRATA_SELECT_F16=3` + `STRATA_DF2_GEMM_TC=1` + `STRATA_GDN_W64_PIPE=8` jumped Turbo initially to `339.5`, but `quant_quality.py` caught `PPL = 1,621,488` (`top1 = 0.92%`).
+  - 5-group bisect isolated exact culprit: **`STRATA_VHEAD_BITPLANE=1`** (`PPL 1,811,084`, `top1 0.90%` -> rejected). All other 4 groups verified **100% bit-exact** (`PPL 5.890`, `top1 94.25%`).
+  - Clean promoted Turbo (stock boot, 250 W): **`329.3 tok/s`** (`+12.8%` vs `291.9`), **`956.0`** edit (`+6.5%`), **`4,790.5`** cold pp (`+4.7%`), `21,039 MiB` VRAM (`-92 MiB`), **`16/16`** eval. Kept off Full/Gaming (`STACK_CORE` slowed Loop ON decode `-2%` to `-3.4%`).
+- **Rejected Probes:**
+  - Unsloth `Q8_0` PLE shard (`21.76 GB`): `PPL 5.791` vs `5.890` (`-0.099`), but cost `-20.1 tok/s` (`329.3 -> 309.2`, `-6.1%`) -> dropped & deleted.
+  - `--kv`: `int8` (`195.7` / `3,006.6`) beat `k8v4` (`182.9`), `q4_0` (`182.0`), `fp8` (`178.0`).
+  - `STRATA_ADAPT_ALL` (regressed Gaming `162.6`, crashed Flash-Next) and `STRATA_BATCH_PLE_OVERLAP=1` (slightly slower) -> rejected.
+- **GPU-Unlock UEFI A/B (RTX 3090 @ `250 W`, apples-to-apples vs promoted stock configs):**
+  - Turbo default: cold pp `4,790.5 -> 5,147.4` (**`+7.5%`**), tg `329.3 -> 329.8`, edit `956.0 -> 960.2`.
+  - Turbo + `STRATA_BF16_TC=1` (promoted): cold pp **`5,166.8`** (**`+7.9%`**), tg **`331.5`** (peak `332.0`), edit **`962.3`**, `i2 2/2` pass.
+  - Full default: cold pp `3,101.2 -> 3,304.9` (**`+6.6%`**), tg `215.5 -> 214.6`.
+- **Coding Quality Head-to-Head (`code_h2h`, 10 hard unit-tested Python tasks, `max_tokens=8192`):**
+  - `qwen4_gaming` (Loop OFF): **`6/10`** (`42/46` subtests, `158.3` avg tok/s) — **#1**.
+  - `flash_next`: `5/10` (`46/52` subtests, `90.2` avg tok/s) -> **retired** (`qwen4_gaming` beat it at `1.75×` speed).
+  - `qwen4_full` (Loop ON): `4/10` (`32/39`, `167.9` avg, only config passing C01 `7/7`, 3× 8K cap).
+  - `qwen4_turbo` (Loop OFF): `3/10` (`23/30`, `266.4` avg, 4× 8K cap).
+  - `qwen4_gaming_loop` (Loop ON): `3/10` (`17/24`, `155.9` avg, 4× 8K cap).
+
 ## Final quality check (shipped configs, 16-task eval, greedy)
 
 | Profile | Tool | Reasoning | Total | Avg decode | 4.5K needle prefill | Turn-2 tool TTFT |

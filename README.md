@@ -21,19 +21,20 @@
 
 ---
 
-## Latest Results (2026-12-09, engine `0.1.78` / app `v0.2.29` `bleeding-edge`)
+## Latest Results (2026-12-10, engine `0.1.78` / app `v0.2.29` `bleeding-edge` + Wave E+E2)
 
 ### Desktop — RTX 3090 24 GB (`sm_86` @ 250 W, Ryzen 7 5800X3D, CUDA `13.5.37`)
-Idle PC, `Run-BaselineAB.py` (3.8K LRU prompt + code-edit + ~11.4K cold prefill) and `Run-QualityEval.py` (8-tool / 8-intel greedy eval; `0` JSON errors, `0` leaked XML):
+Idle PC, `Run-BaselineAB.py` (3.8K LRU prompt + code-edit + ~11.4K cold prefill), `Run-QualityEval.py` (16-task greedy eval; `0` JSON errors, `0` leaked XML), and `Run-CodeQualityHeadToHead.py` (10 hard unit-tested Python tasks, `max_tokens=8192`):
 
-| Profile | Active Stack | Decode (`tg`) | Code-Edit | Cold Prefill (`pp`) | Peak VRAM | 16-Task Eval (Tool / Intel) |
-| :--- | :--- | :---: | :---: | :---: | :---: | :---: |
-| **Qwen4 Gaming (`:8084`, 64K)** | `UD-IQ3_XXS` · 9 GB reserve · Loop ON · DFlash2 · `#8778` · Gov ON | **`194.4 tok/s`** | **`720.1 tok/s`** | **`2,947.9 tok/s`** | `15,374 MiB` | **`16/16`** (`8/8` · `8/8`) |
-| **Qwen4 Full (`:8085`, 256K)** | `UD-IQ3_XXS` · Loop ON · DFlash2 · `#8778` · Gov OFF | **`195.3 tok/s`** | **`741.8 tok/s`** | **`3,001.5 tok/s`** | `22,564 MiB` | **`16/16`** (`8/8` · `8/8`) |
-| **Qwen4 Turbo (`:8085`, 256K)** | `UD-IQ3_XXS` · Loop OFF · DFlash2 · `#8778` · Gov OFF | **`289.2 tok/s`** | **`882.1 tok/s`** | **`4,460.6 tok/s`** | `21,324 MiB` | **`16/16`** (`8/8` · `8/8`) |
-| **Flash-Next `IQ1_M` (`:8080`, 256K)** | `GSQ-RCO-IQ1_M` · DFlash2 · `SPEC_FIXED=1` · Headroom 5 GiB · Gov OFF | **`105.5 tok/s`** | **`161.4 tok/s`** | **`2,171.6 tok/s`** | `22,034 MiB` | **`15/16`** (`8/8` · `7/8`) |
+| Profile | Active Stack | Decode (`tg`) | Code-Edit | Cold Prefill (`pp`) | Peak VRAM | 16-Task Eval | 10-Task Code H2H |
+| :--- | :--- | :---: | :---: | :---: | :---: | :---: | :---: |
+| **Qwen4 Turbo (`:8085`, 256K)** | `UD-IQ3_XXS` · Loop OFF · DFlash2 · Wave E + `sm_86` unlock pack (Stock Boot) | **`329.3 tok/s`** | **`956.0 tok/s`** | **`4,790.5 tok/s`** | `21,039 MiB` | **`16/16`** (`8/8` · `8/8`) | `3/10` (`266.4` avg, 4× 8K cap) |
+| **Qwen4 Turbo + GPU-Unlock UEFI** | Same + `STRATA_BF16_TC=1` (FP16/BF16-acc-FP32 Tensor Core UEFI unlock) | **`331.5 tok/s`** | **`962.3 tok/s`** | **`5,166.8 tok/s`** | `21,113 MiB` | **`16/16`** | — |
+| **Qwen4 Full (`:8085`, 256K)** | `UD-IQ3_XXS` · Loop ON · DFlash2 · `STACK_BYTES=256` · `PF_R16/DM16` (Stock / UEFI) | **`215.5 tok/s`** | **`788.9 tok/s`** | **`3,101.2`** / **`3,304.9`** | `22,695 MiB` | **`16/16`** (`8/8` · `8/8`) | `4/10` (`167.9` avg, C01 `7/7`) |
+| **Qwen4 Gaming (`:8084`, 64K)** | `UD-IQ3_XXS` · 9 GB reserve · Loop ON · DFlash2 · Gov + Stager ON | **`196.6 tok/s`** | **`720.1 tok/s`** | **`3,006.6 tok/s`** | `15,374 MiB` | **`15/16`** (`8/8` · `7/8`) | **`6/10`** (`158.3` avg, **#1**) |
+| **Flash-Next `IQ1_M` *(retired)*** | `GSQ-RCO-IQ1_M` · DFlash2 · `SPEC_FIXED=1` · `STACK_BYTES=256` | `107.2 tok/s` | `163.4 tok/s` | `2,171.6 tok/s` | `21,942 MiB` | `15/16` (`8/8` · `7/8`) | `5/10` (`90.2` avg) |
 
-*(Gaming retains `99.5%` of Full's decode while freeing `7.2 GiB` VRAM, with foreground 60 fps CPU chunk p50 `5.74 ms` vs `5.67 ms` idle under `STRATA_CPU_GOVERNOR=1`. See [docs/PREVIOUS_RESULTS.md](docs/PREVIOUS_RESULTS.md) for stock baselines and prior waves.)*
+*(GPU-Unlock UEFI adds **`+6.6%` to `+7.9%` cold prefill** with zero regression. `qwen4_gaming` beat Flash-Next `6/10` vs `5/10` on hard unit-tested coding at **`1.75×`** speed, so Flash-Next is retired. Gaming retains foreground 60 fps CPU chunk p50 `5.74 ms` vs `5.67 ms` idle under `STRATA_CPU_GOVERNOR=1` + Stager governor. See [docs/PREVIOUS_RESULTS.md](docs/PREVIOUS_RESULTS.md) for stock baselines and prior waves.)*
 
 ### Laptop — Intel Core Ultra 7 258V / Arc 140V iGPU (`lnl`, 32 GB Unified RAM, SYCL)
 Driver `32.0.101.9175`, ~70% (`22 GB`) Shared GPU Memory Override, `UD-IQ2_XXS` (`11.88 GB`), 64K, `--kv k8v4`, `--spec 4`, DFlash2 + BF16 KV ring + `bleeding-edge` `terminal/`:
@@ -51,9 +52,9 @@ Loads llama.cpp-format LoRA GGUFs at startup (`tools/peft_lora_to_gguf.py` conve
 
 ## What's Active on Top of Upstream Engine `0.1.78` (App `v0.2.29`)
 
-- **CUDA `sm_86` & Speculation:** nentor's `#8778` kernel switches, `alesha-pro` Wave A (`SuffixDrafter` v5 + 64-row verify windows + batched GDN QFUSE + `w2_3090` GR), Knapsack `hits/MiB` profiling (`#8213`), `STRATA_HC_BF16TC=1`, Windows buffered PLE I/O, and standalone DFlash2 `head_native` with Loop ON.
-- **Intel Arc / Lunar Lake SYCL:** PLE-gather + `/fp:precise` fix (`#8639`), discrete-only B60 Q8 cache fix (`#8920`), SYCL DFlash2 TUI enablement (`#8930`), **DFlash2 BF16 KV ring** (`#9075`, `-50%` ring VRAM/BW, `+2.9–4.0%` decode), `fuse_head_gr` `mix_q8` fix, and **external LoRA** (`lora.dp.cpp`).
-- **Tool Calling, Caching & Desktop UX:** `STRATA_TOOL_ORDER=1`, Qwen4 cross-session root cache (`#7919`), `ToolMarkupHold` + inline `<tool_call>` rescue, `qwen4_mtp_mode: "off"` DFlash2 preservation (`#9008`), Windows Gaming CPU Governor (`STRATA_CPU_GOVERNOR=1`), and open frontend/parser PRs.
+- **CUDA `sm_86` & Speculation:** Wave E+E2 CUDA PRs (`#9073`, `#9092` `STRATA_CUDA_STACK_BYTES=256`, `#9077`, `#9072`, `#9095`, `#9067`, `#9069`, `#9094`, `#9081` `PF_R16`/`PF_DM16`), nentor's `#8778` kernel switches, `alesha-pro` Wave A (`SuffixDrafter` v5 + 64-row verify windows + batched GDN QFUSE + `w2_3090` GR), Knapsack `hits/MiB` profiling (`#8213`), `STRATA_HC_BF16TC=1`, Windows buffered PLE I/O, and standalone DFlash2 `head_native` with Loop ON.
+- **Intel Arc / Lunar Lake SYCL:** PLE-gather + `/fp:precise` fix (`#8639`), discrete-only B60 Q8 cache fix (`#8920`), SYCL DFlash2 TUI enablement (`#8930`), **DFlash2 BF16 KV ring** (`#9075`, `-50%` ring VRAM/BW, `+2.9–4.0%` decode), Xe2 SIMD16 zero-spill GDN kernels, `fuse_head_gr` `mix_q8` fix, and **external LoRA** (`lora.dp.cpp`).
+- **Tool Calling, Caching & Desktop UX:** `STRATA_TOOL_ORDER=1`, Qwen4 cross-session root cache (`#7919`), `ToolMarkupHold` + inline `<tool_call>` rescue, `qwen4_mtp_mode: "off"` DFlash2 preservation (`#9008`), Windows Gaming CPU Governor + Stager governor (`STRATA_CPU_GOVERNOR=1`, `STRATA_STAGER_SLEEP=1`, `STRATA_STAGER_THREADS=8`), and open frontend/parser PRs.
 
 *(Full external PR ledger with mainline merge/sync dates and credits: [**docs/DANGEROUS_STRATA_PATCHES.md**](docs/DANGEROUS_STRATA_PATCHES.md).)*
 
@@ -84,6 +85,12 @@ Loads llama.cpp-format LoRA GGUFs at startup (`tools/peft_lora_to_gguf.py` conve
 | `STRATA_DF2_ATTN_MODE=noncausal` | Upstream | `causal` on `q4_lite` | Non-causal drafter attention; the causal default cost `-4.7%` decode on my 3090 |
 | `STRATA_MOE_SH9=1` | alesha-pro + `#8778` | On | SH9 MoE kernels (wins after `#8778`'s rework) |
 | `STRATA_Q8_V70`, `STRATA_MMVQ_IL_86Q`, `STRATA_ATTN_PF`, `STRATA_HC_Q8_UP32`, `STRATA_UC_SWZ` | PR `#8778` | Off | Opt-in bit-exact `sm_86` kernel switches (`+2.8%` decode, `+2.3%` cold prefill on `UD-IQ3_XXS`) |
+| `STRATA_CUDA_STACK_BYTES=256` | PR `#9092` | Default | Limit per-thread CUDA stack (`-92 MiB` VRAM on 3090; `+1.8%` decode / `-6 s` load on Flash-Next) |
+| `STRATA_PF_R16=1`, `STRATA_PF_DM16=1` | PR `#9081` | Off | Zero-VRAM R16 residual & DM16 combine (`+1.6%` Full decode; never enable `STRATA_PF_FUSE_COMBINE_WRITE=1`) |
+| `STRATA_NV8211=1` + `sm_120` bit-exact pack | Upstream | Off on `sm_86` | Unlocks `sm_120` bit-exact kernels on `sm_86` Turbo (`+12.8%` decode `291.9 -> 329.3 tok/s`, `+6.5%` edit, bit-exact PPL; Loop OFF only) |
+| `STRATA_BF16_TC=1` | Upstream | Off | BF16 Tensor Core path; neutral on stock boot, best under GPU-Unlock UEFI (`331.5` tg, `5,166.8` cold pp) |
+| `STRATA_VHEAD_BITPLANE=1` | Upstream | Off | **DO NOT ENABLE on `sm_86`:** blows `quant_quality` PPL to `1.81M` (`top1 0.90%`) |
+| `STRATA_STAGER_SLEEP=1`, `STRATA_STAGER_THREADS=8` | Fork (`2ec7e3210`) | Off | Extends `STRATA_CPU_GOVERNOR=1` to prefill Stager threads (`BelowNormal` + sleep), cutting idle/gaming CPU load |
 | `STRATA_GDN_SPLIT=16` | alesha-pro (`#8311`) | Auto | Batched GDN QFUSE group split |
 | `--lookup-max-t 64` | Upstream | `16` | Let SuffixDrafter fill the 64-row verify window (needs `-DSTRATA_WINDOW_MAX_T=64`) |
 | `--qsa-photon` | PR `#8511` | Off | PHOTON-Hopfield Zero-Drop QSA residual for >64K long context (shrinks chunk size under tight VRAM) |
@@ -92,16 +99,15 @@ Loads llama.cpp-format LoRA GGUFs at startup (`tools/peft_lora_to_gguf.py` conve
 
 ### Exact Flags Active on My Setups (ON vs OFF vs Opt-In)
 - **RTX 3090 Qwen4 Gaming (`:8084`, 64K, 9 GB reserve, Loop ON + DFlash2 + Knapsack):**
-  - **ON:** `STRATA_DF2_HEAD=native`, `STRATA_TOOL_ORDER=1`, `STRATA_HC_BF16TC=1`, `STRATA_CPU_GOVERNOR=1`, Knapsack profile (`expert-profile-q4-knapsack-loop.bin`), `--draft-tap block-input --spec 7 --draft-conf 0.5`, Wave A tuning (`STRATA_DF2_ATTN_MODE=noncausal`, `STRATA_GDN_SPLIT=16`, `--lookup-max-t 64`), and the six `#8778` switches (`STRATA_MOE_SH9=1`, `STRATA_Q8_V70=1`, `STRATA_MMVQ_IL_86Q=1`, `STRATA_ATTN_PF=1`, `STRATA_HC_Q8_UP32=1`, `STRATA_UC_SWZ=1`).
+  - **ON:** `STRATA_DF2_HEAD=native`, `STRATA_TOOL_ORDER=1`, `STRATA_HC_BF16TC=1`, `STRATA_CPU_GOVERNOR=1`, `STRATA_STAGER_SLEEP=1`, `STRATA_STAGER_THREADS=8`, `STRATA_CUDA_STACK_BYTES=256`, `STRATA_PF_R16=1`, `STRATA_PF_DM16=1`, Knapsack profile (`expert-profile-q4-knapsack-loop.bin`), `--draft-tap block-input --spec 7 --draft-conf 0.5`, Wave A tuning (`STRATA_DF2_ATTN_MODE=noncausal`, `STRATA_GDN_SPLIT=16`, `--lookup-max-t 64`), and the six `#8778` switches (`STRATA_MOE_SH9=1`, `STRATA_Q8_V70=1`, `STRATA_MMVQ_IL_86Q=1`, `STRATA_ATTN_PF=1`, `STRATA_HC_Q8_UP32=1`, `STRATA_UC_SWZ=1`).
 - **RTX 3090 Qwen4 Full-VRAM (`:8085`, 256K, Loop ON + DFlash2 + Knapsack):**
-  - **ON:** Same as Gaming with `--draft-conf 0.35`.
-  - **OFF:** `STRATA_CPU_GOVERNOR` (100% of all `10,240/10,240` experts sit in 24 GB VRAM, so CPU expert pool does zero decode work).
+  - **ON:** Same as Gaming with `--draft-conf 0.35`, minus CPU/Stager governor flags.
+  - **OFF:** `STRATA_CPU_GOVERNOR` (100% of all `10,240/10,240` experts sit in 24 GB VRAM) and Turbo's `sm_120` unlock pack (slows Loop ON decode `-2%` to `-3.4%`).
 - **RTX 3090 Qwen4 Full-VRAM Turbo (`:8085`, 256K, Loop OFF + DFlash2 + Knapsack):**
-  - **ON:** Same as Full-VRAM with Loop 2-pass disabled.
-  - **OFF:** `STRATA_CPU_GOVERNOR`.
-- **RTX 3090 Flash-Next `IQ1_M` (`:8080`, 256K, DFlash2):**
-  - **ON:** `STRATA_L3_PF=1`, `STRATA_TOOL_ORDER=1`, `STRATA_HC_BF16TC=1`, `STRATA_SPEC_FIXED=1`, `STRATA_RESIDENT_HEADROOM_GIB=5`, upstream calibrated `expert-profile-coder.bin`.
-  - **OFF (important!):** `STRATA_CPU_GOVERNOR` — Flash-Next runs `48%` of experts on CPU across 48 layers; the `50 us` spin-cap governor cost `-15.1%` decode (`76.2 -> 64.7 tok/s`).
+  - **ON:** Same as Full-VRAM with Loop 2-pass disabled + bit-exact `sm_86` unlock stack (`STRATA_NV8211=1`, `STRATA_MMVQ_IL_WIDE=1`, `STRATA_HC_WIDE_FUSED=1`, `STRATA_SH_W64_TC=2`, `STRATA_DF_PLE=1`, `STRATA_GRAPH_PRIO=1`, `STRATA_LFUSE_PAIR=0`, `STRATA_GDN_NORM_WARP=1`, `STRATA_GR_UP_WIDE=1`, `STRATA_GR_DOWN_TG=1`, `STRATA_QSA_PA_V3=2`, `STRATA_SELECT_F16=3`, `STRATA_DF2_GEMM_TC=1`, `STRATA_GDN_W64_PIPE=8`, `STRATA_BF16_TC=1`).
+  - **OFF (tested & rejected):** `STRATA_VHEAD_BITPLANE=1` (PPL `1.81M`), `STRATA_HC_Q8/SOA128` (`257.8` tg), `STRATA_PF_FUSE_COMBINE_WRITE=1` (broke edit `427.4`), `STRATA_ADAPT_ALL`, `STRATA_BATCH_PLE_OVERLAP=1`, `Q8_0` PLE shard (`-6.1%` speed for `-0.099` PPL).
+- **RTX 3090 Flash-Next `IQ1_M` *(retired)*:**
+  - Archived after `qwen4_gaming` beat it `6/10` vs `5/10` on hard coding H2H at `1.75×` speed (`107.2` tg with `STRATA_CUDA_STACK_BYTES=256`). Keep `STRATA_CPU_GOVERNOR` **OFF** if re-enabling.
 - **Arc 140V SYCL (`:8084`, 64K, `UD-IQ2_XXS`, DFlash2):**
   - **ON:** `SYCL_UR_USE_LEVEL_ZERO_V2=0`, `STRATA_VERIFY_NO_HOST=1`, `STRATA_MIRROR_MIB=11264`, `STRATA_UMA_HEADROOM_GIB=8`, `ZES_ENABLE_SYSMAN=1`, `STRATA_CPU_GOVERNOR=1`, `STRATA_TOOL_ORDER=1`, `SYCL_CACHE_PERSISTENT=0`, `STRATA_SPIN_MAX=100000000`, `ONEAPI_DEVICE_SELECTOR=level_zero:gpu`, `STRATA_PF_XMX=2`, `STRATA_WINDOW_SYNC=0` (`STRATA_DF2_KV_BF16=1` default on).
   - **OFF (tested & rejected in Rounds 15 & 17):** `GR_*`, `GDN_STATE_COMMIT=1`, `EXPERT_STAGE=1`, `DMA_BATCH=2`, `MIRROR_ADAPT=1` (`-2%`), `--spec 6/7`, `STRATA_SYCL_IQ2_XXS_I8=1`, `STRATA_PRIVATE_GU_XXS_PACKED=1` (`-15%` pp), `STRATA_PRIVATE_B60_DECODE_LAYOUT=1` (fails on iGPU).

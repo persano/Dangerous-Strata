@@ -4,6 +4,17 @@ Archived baselines, superseded setups, and intermediate A/B tables moved out of 
 
 ---
 
+## Pre-Wave-E Desktop Results (2026-12-09, engine `0.1.78` + `#8778`, RTX 3090 @ 250 W)
+
+| Profile | Active Stack | Decode (`tg`) | Code-Edit | Cold Prefill (`pp`) | Peak VRAM | 16-Task Eval (Tool / Intel) |
+| :--- | :--- | :---: | :---: | :---: | :---: | :---: |
+| **Qwen4 Gaming (`:8084`, 64K)** | `UD-IQ3_XXS` · 9 GB reserve · Loop ON · DFlash2 · `#8778` · Gov ON | `194.4 tok/s` | `720.1 tok/s` | `2,947.9 tok/s` | `15,374 MiB` | `16/16` (`8/8` · `8/8`) |
+| **Qwen4 Full (`:8085`, 256K)** | `UD-IQ3_XXS` · Loop ON · DFlash2 · `#8778` · Gov OFF | `195.3 tok/s` | `741.8 tok/s` | `3,001.5 tok/s` | `22,564 MiB` | `16/16` (`8/8` · `8/8`) |
+| **Qwen4 Turbo (`:8085`, 256K)** | `UD-IQ3_XXS` · Loop OFF · DFlash2 · `#8778` · Gov OFF | `289.2 tok/s` | `882.1 tok/s` | `4,460.6 tok/s` | `21,324 MiB` | `16/16` (`8/8` · `8/8`) |
+| **Flash-Next `IQ1_M` (`:8080`, 256K)** | `GSQ-RCO-IQ1_M` · DFlash2 · `SPEC_FIXED=1` · Headroom 5 GiB · Gov OFF | `105.5 tok/s` | `161.4 tok/s` | `2,171.6 tok/s` | `22,034 MiB` | `15/16` (`8/8` · `7/8`) |
+
+---
+
 ## Historical Stock Baselines (RTX 3090 24 GB, `sm_86`, Windows 11)
 
 | Profile | Stock Build | Decode (`tg`) | Cold Prefill (`pp`) | Peak VRAM | 16-Task Eval (Tool / Intel) |
