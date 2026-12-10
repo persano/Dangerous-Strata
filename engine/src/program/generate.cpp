@@ -12917,11 +12917,28 @@ int main(int argc, char** argv) {
         if (need == 0) { kvg.cells = strata::core::qsa_kv_elastic_cells(); return true; }
         quiesce();
         int64_t gave = 0, moved = 0;
+#if defined(STRATA_HAVE_Q4S)
+        bool cache_at_limit = !kvg.from_cache;
+#endif
         // the expert cache gives the K/V slots only when kvg_start found it able to (kvg.from_cache); otherwise the
         // K/V grows from new VRAM alone (grow_take below), as it does when the cache is at its floor
         if (kvg.from_cache) {
             strata::core::VmmRange& r = *xcache.vmm_range();
             const uint64_t G = strata::core::vmm_granularity();
+            const auto& lay = strata::kernels::cpu::expert_layout();
+            int64_t plan_need = need;
+#if defined(STRATA_HAVE_Q4S)
+            if (lay.sk) {
+                size_t free_b = 0, total_b = 0;
+                if (cudaMemGetInfo(&free_b, &total_b) == cudaSuccess) {
+                    const uint64_t keep_b = std::max<uint64_t>((uint64_t) std::max<int64_t>(0, o.vram_reserve_mib), 960ULL) * 1048576ULL + G;
+                    if (free_b > keep_b) {
+                        const int64_t fresh_avail = (int64_t) ((free_b - keep_b) / G);
+                        plan_need = std::max<int64_t>(0, need - fresh_avail);
+                    }
+                }
+            }
+#endif
             const int64_t lo0 = kvg.lo, top0 = kvg.top;
             std::vector<int64_t> mapped_prefix((size_t) r.chunks() + 1, 0);
             for (int64_t c = 0; c < r.chunks(); ++c)
@@ -12983,7 +13000,7 @@ int main(int argc, char** argv) {
                         nib::guard_raw(layer, "the elastic K/V's slot move (kvg_ensure)");
 #if defined(STRATA_HAVE_Q4S)
                         if (xcache.slot_offset(vs + 1) - xcache.slot_offset(vs) < ob ||
-                            cudaMemcpy(xcache.device_slot(vs), xcache.device_slot((int32_t) kvg.lo),
+                            cudaMemcpy(xcache.device_slot(vs), xcache.device_slot((int32_t) s),
                                        (size_t) ob, cudaMemcpyDeviceToDevice) != cudaSuccess)
 #else
                         if (xcache.slot_offset(vs + 1) - xcache.slot_offset(vs) < lay.blob_bytes(layer) ||
@@ -13045,7 +13062,7 @@ int main(int argc, char** argv) {
                      (long long) gave, (long long) moved, (long long) (kvg.lo + (xcache.slots() - kvg.top)),
                      (long long) xcache.slots(),
 #if defined(STRATA_HAVE_Q4S)
-                     fresh > 0 ? (!strata::kernels::cpu::expert_layout().sk || kvg.lo <= kvg.floor ? " - and new VRAM, the cache being at its floor" : " - from free VRAM") : "");
+                     fresh > 0 ? (!strata::kernels::cpu::expert_layout().sk || cache_at_limit ? " - and new VRAM, the cache being at its floor" : " - from free VRAM") : "");
 #else
                      fresh > 0 ? " - and new VRAM, the cache being at its floor" : "");
 #endif
