@@ -204,6 +204,12 @@
 #include <tlhelp32.h>
 #include <dbghelp.h>
 #include <io.h>
+#ifdef far
+#undef far
+#endif
+#ifdef near
+#undef near
+#endif
 
 #include "strata/platform/commit.hpp"
 #else
