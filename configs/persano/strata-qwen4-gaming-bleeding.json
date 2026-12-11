@@ -55,6 +55,7 @@
   "effort": "high",
   "thinking": "on",
   "env": {
+    "STRATA_RAM_KEEP_GIB": "0",
     "STRATA_DF2_HEAD": "native",
     "STRATA_CPU_GOVERNOR": "1",
     "STRATA_STAGER_SLEEP": "1",

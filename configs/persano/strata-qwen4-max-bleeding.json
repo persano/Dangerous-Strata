@@ -53,6 +53,7 @@
   "effort": "high",
   "thinking": "on",
   "env": {
+    "STRATA_RAM_KEEP_GIB": "0",
     "STRATA_DF2_HEAD": "native",
     "STRATA_TOOL_ORDER": "1",
     "STRATA_HC_BF16TC": "1",
