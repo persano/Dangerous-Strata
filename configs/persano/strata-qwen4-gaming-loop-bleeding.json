@@ -1,5 +1,5 @@
 {
-  "exe": "${FORK}\\bin\\q4_lite\\strata.exe",
+  "exe": "${FORK}\\bin\\q4_lite_be1210c\\strata.exe",
   "args": [
     "--pack",
     "${STRATA_HOME}\\Strata-data\\packs\\qwen4-35b-a3b-ud-iq3_xxs",
@@ -46,7 +46,7 @@
   "arch": "qwen4exp_q4_lite",
   "log": "${FORK}\\logs\\strata-qwen4-gaming-loop-bleeding.log",
   "lib_dirs": [
-    "${FORK}\\bin\\q4_lite"
+    "${FORK}\\bin\\q4_lite_be1210c"
   ],
   "port": 8084,
   "drafting": "dflash2",
