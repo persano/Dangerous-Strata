@@ -22,12 +22,14 @@ The config's "images" section (written by setup --images, tools/image/install.py
    "llm": "...Qwen3-VL-8B-Instruct-UD-Q4_K_XL.gguf", "quant": "Q8_0", "args": ["--diffusion-fa"],
    "gpu_policy": "auto", "reload": "lazy"|"eager", "max_n": 4, "max_side": 2048, "timeout_s": 3600,
    "lib_dirs": [...], "uma": false, "need_mib": null, "out_dir": null, "keep_files": 64,
-   "native": false, "noise": "sdcpp"}
+   "native": false, "noise": "sdcpp", "lora_dir": null, "llm_vision": null}
    (native: Strata's own DiT runner, tools/image/sdcpp_native; CUDA / HIP builds.  noise: "sdcpp" (default) is
    stable-diffusion.cpp's own noise; "strata" is Strata's generator, tools/image/sdcpp_noise: the same stream on every
    operating system and CPU, built into sd-cli by setup --image-noise on.  "vae_decoder": "sdcpp" (default) is
    stable-diffusion.cpp's VAE decoder; "strata" is Strata's own, src/image/vae via tools/image/sdcpp_vae, CUDA / HIP
-   builds only, built into sd-cli by setup --image-vae on)
+   builds only, built into sd-cli by setup --image-vae on.  "lora_dir": a folder of LoRA files a request names with
+   "lora" (+ "lora_scale", 0-2, default 1).  "llm_vision": the text encoder's vision projector (Qwen3-VL mmproj), needed
+   for a request's "reference_image" (base64 PNG/JPEG or a data: URL), which the model takes as image 1)
 """
 from __future__ import annotations
 
@@ -69,6 +71,9 @@ VAE_BACKEND = ("Image generation is set to use Strata's own picture decoder (\"v
 SIZE_STEP = 32                     # sd.cpp's Qwen-Image-2.1 docs: dimensions divisible by 32
 MIN_SIDE = 256
 FILE_NAME = re.compile(r"^[0-9a-f]{32}\.png$")
+LORA_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$")
+LORA_EXTS = (".safetensors", ".gguf")
+MAX_REF_BYTES = 16 << 20
 STEP_LINE = re.compile(r"\|\s*(\d+)/(\d+)\s*-")      # sd.cpp's progress bar: "|====    | 3/8 - 14.1s/it"
 
 
@@ -132,8 +137,46 @@ def parse_request(req: dict, cfg: dict) -> dict:
     seed = _int_field(req, "seed", 0, 2**62, None)
     if seed is None:
         seed = random.SystemRandom().randrange(0, 2**31)
+    if "<lora:" in prompt:                          # LoRAs only through the "lora" field, checked against lora_dir
+        raise ImageRequestError("prompt: no <lora:...> tags; use the \"lora\" field")
     return {"prompt": prompt, "width": w, "height": h, "n": n, "steps": steps, "seed": seed, "response_format": fmt,
-            "background": background}
+            "background": background, **parse_lora(req, cfg), "reference": parse_reference(req, cfg)}
+
+
+def parse_lora(req: dict, cfg: dict) -> dict:
+    """The request's "lora" (a file stem in the config's lora_dir) and "lora_scale" -> {} or {"lora", "lora_scale"}."""
+    name = req.get("lora")
+    if name is None:
+        return {}
+    if not cfg.get("lora_dir"):
+        raise ImageRequestError("lora: this server has no \"lora_dir\" in its images settings")
+    if not isinstance(name, str) or not LORA_NAME.match(name) or \
+            not any((Path(cfg["lora_dir"]) / (name + e)).is_file() for e in LORA_EXTS):
+        raise ImageRequestError(f"lora: the name of a .safetensors or .gguf file in the server's lora_dir")
+    scale = req.get("lora_scale", 1.0)
+    if isinstance(scale, bool) or not isinstance(scale, (int, float)) or not 0 <= scale <= 2:
+        raise ImageRequestError("lora_scale: a number from 0 to 2")
+    return {"lora": name, "lora_scale": float(scale)}
+
+
+def parse_reference(req: dict, cfg: dict) -> bytes | None:
+    """The request's "reference_image" (base64, or a data: URL) -> the PNG / JPEG bytes, or None."""
+    data = req.get("reference_image")
+    if data is None:
+        return None
+    if not cfg.get("llm_vision"):
+        raise ImageRequestError("reference_image: this server has no \"llm_vision\" in its images settings")
+    if not isinstance(data, str):
+        raise ImageRequestError("reference_image: a base64 PNG or JPEG")
+    if data.startswith("data:"):
+        data = data.partition(",")[2]
+    try:
+        raw = base64.b64decode(data, validate=True)
+    except ValueError:
+        raise ImageRequestError("reference_image: not valid base64") from None
+    if len(raw) > MAX_REF_BYTES or not (raw.startswith(b"\x89PNG") or raw.startswith(b"\xff\xd8\xff")):
+        raise ImageRequestError(f"reference_image: a PNG or JPEG of at most {MAX_REF_BYTES >> 20} MiB")
+    return raw
 
 
 def write_prompt(work: Path, prompt: str) -> Path:
@@ -161,6 +204,10 @@ def sd_cli_args(cfg: dict, job: dict, out_pattern: str, prompt_file: str) -> lis
     if job["n"] > 1:
         cmd += ["-b", str(job["n"])]
     cmd += ["-o", out_pattern]
+    if job.get("lora"):                             # the <lora:...> tag itself is in the prompt file (run)
+        cmd += ["--lora-model-dir", str(cfg["lora_dir"])]
+    if job.get("ref_path"):
+        cmd += ["--llm_vision", str(cfg["llm_vision"]), "-r", job["ref_path"]]
     cmd += [str(a) for a in (cfg.get("args") or [])]
     model_args = []
     if cfg.get("native") is True:                   # Strata's DiT runner inside sd-cli (CUDA / HIP builds)
@@ -346,7 +393,7 @@ def need_mib(cfg: dict, width: int, height: int) -> int:
     if cfg.get("need_mib"):
         return int(cfg["need_mib"])
     files = 0
-    for k in ("diffusion_model", "vae", "llm"):
+    for k in ("diffusion_model", "vae", "llm", "llm_vision"):
         try:
             files += Path(cfg[k]).stat().st_size
         except (OSError, KeyError, TypeError):
@@ -448,7 +495,14 @@ class ImageGen:
         work = Path(tempfile.mkdtemp(prefix="job-", dir=self.dir))
         pattern = str(work / "img_%d.png")
         try:
-            cmd = sd_cli_args(self.cfg, job, pattern, str(write_prompt(work, job["prompt"])))
+            prompt = job["prompt"]
+            if job.get("lora"):
+                prompt += f" <lora:{job['lora']}:{job['lora_scale']:g}>"
+            if job.get("reference"):
+                ref = work / ("ref.png" if job["reference"].startswith(b"\x89PNG") else "ref.jpg")
+                ref.write_bytes(job["reference"])
+                job["ref_path"] = str(ref)
+            cmd = sd_cli_args(self.cfg, job, pattern, str(write_prompt(work, prompt)))
         except BaseException:                       # the prompt file was not made: nothing else is in the folder yet
             for p in work.iterdir():
                 with contextlib.suppress(OSError):

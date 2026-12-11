@@ -672,5 +672,48 @@ class VaeDecoderSwitch(unittest.TestCase):
             self.assertEqual(g.totals["failed"], 1)
 
 
+class LoraAndReference(unittest.TestCase):
+    """A request's "lora" (a file in lora_dir) and "reference_image" (needs llm_vision), and the sd-cli args they add."""
+    PNG = base64.b64encode(b"\x89PNG\r\n\x1a\n" + b"x" * 64).decode()
+
+    def test_lora_checked_against_lora_dir(self):
+        with tempfile.TemporaryDirectory() as d:
+            (Path(d) / "style.safetensors").write_bytes(b"x")
+            cfg = {"lora_dir": d}
+            j = images_api.parse_request({"prompt": "p", "lora": "style", "lora_scale": 0.8}, cfg)
+            self.assertEqual((j["lora"], j["lora_scale"]), ("style", 0.8))
+            for bad in ({"lora": "nope"}, {"lora": "../style"}, {"lora": "style", "lora_scale": 3},
+                        {"lora": "style", "lora_scale": True}):
+                with self.assertRaises(images_api.ImageRequestError):
+                    images_api.parse_request({"prompt": "p", **bad}, cfg)
+            with self.assertRaises(images_api.ImageRequestError):
+                images_api.parse_request({"prompt": "p", "lora": "style"}, {})          # no lora_dir set
+            with self.assertRaises(images_api.ImageRequestError):
+                images_api.parse_request({"prompt": "p <lora:style:1>"}, cfg)          # tags only via the field
+
+    def test_reference_image(self):
+        cfg = {"llm_vision": "mmproj.gguf"}
+        j = images_api.parse_request({"prompt": "p", "reference_image": "data:image/png;base64," + self.PNG}, cfg)
+        self.assertTrue(j["reference"].startswith(b"\x89PNG"))
+        self.assertIsNone(images_api.parse_request({"prompt": "p"}, cfg)["reference"])
+        for bad in ("@@@", base64.b64encode(b"GIF89a").decode(), 5):
+            with self.assertRaises(images_api.ImageRequestError):
+                images_api.parse_request({"prompt": "p", "reference_image": bad}, cfg)
+        with self.assertRaises(images_api.ImageRequestError):
+            images_api.parse_request({"prompt": "p", "reference_image": self.PNG}, {})  # no llm_vision set
+
+    def test_args(self):
+        cfg = {"exe": "sd-cli", "diffusion_model": "d", "vae": "v", "llm": "l", "lora_dir": "L", "llm_vision": "mm",
+               "args": ["--diffusion-fa"]}
+        job = {"prompt": "p", "width": 512, "height": 512, "n": 1, "steps": 8, "seed": 1, "lora": "s",
+               "lora_scale": 1.0, "ref_path": "w/ref.png"}
+        cmd = images_api.sd_cli_args(cfg, job, "o", "p.txt")
+        self.assertEqual(cmd[cmd.index("--lora-model-dir") + 1], "L")
+        self.assertEqual(cmd[cmd.index("--llm_vision"):cmd.index("--llm_vision") + 4], ["--llm_vision", "mm", "-r", "w/ref.png"])
+        plain = images_api.sd_cli_args(cfg, {**job, "lora": None, "ref_path": None}, "o", "p.txt")
+        self.assertNotIn("--lora-model-dir", plain)
+        self.assertNotIn("-r", plain)
+
+
 if __name__ == "__main__":
     unittest.main()
