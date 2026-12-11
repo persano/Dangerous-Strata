@@ -58,8 +58,10 @@ Driver `32.0.101.9175`, ~70% (`22 GB`) Shared GPU Memory Override, `UD-IQ2_XXS` 
 
 | Setup | 6-Task Harness | 16-Task Eval (Tool / Intel) | RAM Used (Free) | Prefill (`t2pp` / 4.5K Needle) | Decode (`t1` / `t2` / `t4` · 16-Task Avg) | Draft Accept |
 | :--- | :---: | :---: | :---: | :---: | :---: | :---: |
-| **`bleeding-edge` `992b10daf` (`build-be1210b`) + `STRATA_SYCL_EXPERT_VMM=1` + `STRATA_XMXG_SMALL_BELOW=100000` · `UD-IQ2_XXS` (64K), 2026-12-10 night** | **`6/6`** | not rerun | peak RSS **`6.8 GB`** (`7.5 GB` min free) | — / **`334.9 tok/s`** | **`38.2 / 35.6 / 38.9`** · — | — |
-| **`bleeding-edge` (`build-sycl-fork`) · `UD-IQ2_XXS` (64K)** | **`6/6`** | **`16/16`** (`8/8` · `8/8`) | **`14.2 GB`** (`11.5–11.9 GB`) | **`270.6–310.3`** / **`312.0 tok/s`** | **`40.9 / 38.0 / 42.1`** · **`37.1–38.0 tok/s`** | **`77%`** |
+| **`bleeding-edge` `992b10daf` (`build-arc1210x`) + `STRATA_SYCL_EXPERT_VMM=1` + `STRATA_XMXG_SMALL_BELOW=100000` · `UD-IQ2_XXS` (64K)** | **`6/6`** | **`16/16`** (`8/8` · `8/8`) | **`15.3–15.4 GB`** (`7.6–7.7 GB`) | **`317.7–331.1`** / **`325.8–337.9 tok/s`** | **`39.4–39.6 / 36.3–36.6 / 39.9–40.3`** · **`36.7–37.0 tok/s`** | **`75%`** |
+| **`bleeding-edge` (`build-sycl-fork`) · `UD-IQ2_XXS` (64K)** | **`6/6`** | **`16/16`** (`8/8` · `8/8`) | **`15.5 GB`** (`7.5–7.6 GB`) | **`300.3–310.0`** / **`299.4–309.6 tok/s`** | **`39.1–39.3 / 36.1–36.4 / 39.8–40.0`** · **`36.5–36.7 tok/s`** | **`75%`** |
+
+Both rows measured back to back on 2026-12-10 with the same scripts: `bench_compare.py` (6-task, `t2pp` = the 4.5K-token t2 prompt), `Run-QualityEval.py` (16-task, 4.5K needle, average decode), draft accept from the engine log, two warm rounds each (ranges). RAM Used = system free RAM before the server starts minus the lowest free RAM during the run; the server process alone peaks at `6.5–6.7 GB` with `STRATA_SYCL_EXPERT_VMM=1` against `14.2 GB` without, because the Level Zero expert chunks are not counted in its working set. Total RAM is the same.
 
 - **Arc 140V gains on 2026-12-10:** jielin99's fixed-range Level Zero expert cache (`STRATA_SYCL_EXPERT_VMM=1`) gives `+9%` on the 4.5K prompt (`292.5` → `317.9 tok/s`, `8,794` → `8,964` expert slots), and always using the Small 64-row tile in the grouped XMX prompt kernel (`STRATA_XMXG_SMALL_BELOW=100000`) adds `+5%` (kernel time `-24%` / `-27%` at 143 / 220 rows per expert). Decode is unchanged. Double-buffered and 32/128-row tile variants all lost and were not merged.
 
