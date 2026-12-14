@@ -16696,6 +16696,8 @@ int main(int argc, char** argv) {
                              drive.d.fetch_admit == 2 ? "; the tier's own copies are off" : "");
             }
         }
+        ver.set_fetch_admit_active(drive.d.fetch_admit > 0);
+        for (auto& st : stages) st->ver.set_fetch_admit_active(drive.d.fetch_admit > 0);
         // STRATA_ADAPT_ACROSS / _SATBOOST / _SEED (opt-in, adapt_rank.hpp): unset, the tier ranks as before.  The start line
         // says what stops one that was asked for.
         const char* adapt_one_gpu_off = multi_gpu || !stages.empty() ? "a layer split" : peer.valid() ? "--peer-device"
@@ -16926,6 +16928,8 @@ int main(int argc, char** argv) {
         std::vector<int32_t> res_back;
         int64_t res_windows = 0, res_bad = 0, res_bad_windows = 0;
         if (res_checking) {
+            ver.init_res_check();
+            for (auto& st : stages) st->ver.init_res_check();
             res_back.assign(host_res.size(), 0);
             drive.d.dres_check = res_back.data();
         }
@@ -16961,6 +16965,7 @@ int main(int argc, char** argv) {
                 drive.d.res_dirty = false;
                 drive.d.res_dirty_idx.clear();
             }
+            drive.d.checked_through = -1;
             if (!check) return true;
             cudaStreamSynchronize(ver.stream());   // the patches landed (the verifier streams do not block the read)
             for (auto& st : stages) {
@@ -27444,6 +27449,7 @@ int main(int argc, char** argv) {
                              drive.d.fetch_admit == 2 ? "; the tier's own copies are off" : "");
             }
         }
+        ver.set_fetch_admit_active(drive.d.fetch_admit > 0);
         // before every window: the device's table follows the host's (the tier's evictions while its copies are in
         // flight, STRATA_ADAPT_FETCH's admissions - see the serve path); the hook's captures live in this block, so it
         // is taken off the verifier when the block ends
@@ -27451,6 +27457,7 @@ int main(int argc, char** argv) {
         std::vector<int32_t> res_back;
         int64_t res_windows = 0, res_bad = 0, res_bad_windows = 0;
         if (res_checking) {
+            ver.init_res_check();
             res_back.assign(host_res.size(), 0);
             drive.d.dres_check = res_back.data();
         }
@@ -27488,6 +27495,7 @@ int main(int argc, char** argv) {
                     drive.d.res_dirty_idx.clear();
                 }
                 if (!res_checking) return true;
+                drive.d.checked_through = -1;
                 cudaStreamSynchronize(cs);   // the patch landed
                 const int64_t bad = res_check(d_res, host_res, res_back, g.n_expert, res_windows);
                 ++res_windows;
