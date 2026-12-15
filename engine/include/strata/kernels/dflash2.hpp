@@ -50,10 +50,13 @@ void df2_attention(const float* q, const float* kring, const float* vring, const
                    int ring_slots, int window, float* part, void* xq, float* xd, void* stream, const int64_t* tag = nullptr, const int32_t* epoch = nullptr, bool causal = false);
 /// True when the active device runs the CUDA sm_80+ BF16 TC attention path (so a BF16 KV ring is bit-exact and halves KV ring traffic).
 bool df2_bf16_ring_supported();
+/// Attention partial-chunk capacity required by df2_attention_bf16 (kDf2MaxChunks by default; 65 for kv_heads <= 4 or 33 for kv_heads > 4 when STRATA_DF2_ATTN_SPLIT=1 on CUDA sm_80+).
+int df2_attn_part_chunks(int kv_heads);
 /// BF16 KV ring variant of df2_attention (kring/vring hold uint16_t bf16 bits [kv_heads][ring_slots][128]; kblk/vblk stay float).
+/// `max_chunks` is the caller-allocated chunk capacity of `part` (default kDf2MaxChunks; pass df2_attn_part_chunks(kv_heads) to enable STRATA_DF2_ATTN_SPLIT=1).
 void df2_attention_bf16(const float* q, const uint16_t* kring, const uint16_t* vring, const float* kblk, const float* vblk, const int32_t* anchor_pos,
                         int ring_slots, int window, int q_heads, int kv_heads, float* part, void* xq, float* xd, void* stream,
-                        const int64_t* tag = nullptr, const int32_t* epoch = nullptr, bool causal = false);
+                        const int64_t* tag = nullptr, const int32_t* epoch = nullptr, bool causal = false, int max_chunks = kDf2MaxChunks);
 
 /// The same attention for any drafter geometry: `n_head` query heads over `n_kv` K/V heads, head_dim 128, 8 block rows, q [8][n_head][128],
 /// rings [n_kv][ring_slots][128], kblk/vblk [8][n_kv][128], `part` [kDf2MaxChunks][n_head / 4][32][130] and the output rows n_head * 128 wide.
@@ -111,6 +114,26 @@ void df2_kv_ring(const float* kin, const float* vin, const float* gk, const int3
 /// BF16 ring variant of df2_kv_ring (writes round-to-nearest-even bf16 bits matching attn_part_tc_kernel bit-for-bit).
 void df2_kv_ring_bf16(const float* kin, const float* vin, const float* gk, const int32_t* pos, const float* table, uint16_t* kring, uint16_t* vring, int slots, int rows,
                       int heads, float eps, void* stream, int64_t* tag = nullptr, const int32_t* epoch = nullptr);
+
+/// Device descriptor for one drafter layer in df2_record_kv_all (stored in device memory to keep zero kernel stack spills).
+struct Df2KvLayerDesc {
+    const void* kq;
+    const void* kd;       ///< fp16 scale plane (__half* on CUDA)
+    const void* vq;
+    const void* vd;       ///< fp16 scale plane (__half* on CUDA)
+    const float* k_norm;
+    void* kring;          ///< uint16_t* (BF16 ring) or float* (F32 ring)
+    void* vring;          ///< uint16_t* (BF16 ring) or float* (F32 ring)
+    float* kc_scratch;    ///< [kDf2Rows][heads * kDf2Hd]
+    float* vc_scratch;    ///< [kDf2Rows][heads * kDf2Hd]
+};
+/// True when opt-in STRATA_DF2_KV_FUSE=1 is active and the current CUDA device supports sm_80+ all-layer fused record_kv.
+bool df2_kv_fuse_supported();
+/// Opt-in all-layer fused INT8 TC K/V projection + K-norm/RoPE/ring write (2 launches across all n_layers, 0-ULP bitwise
+/// identical to per-layer df2_gemm(..., prefer_tc=true) + df2_kv_ring[_bf16]). `layers` is a device array of n_layers descriptors.
+void df2_record_kv_all(const Df2KvLayerDesc* layers, int n_layers, int heads, const void* xq, const float* xd,
+                       const int32_t* pos, const float* table, int slots, int n_in, int ncols, float eps,
+                       bool q4, bool ring_bf16, void* stream, int64_t* tag = nullptr, const int32_t* epoch = nullptr);
 
 /// Top-16 per row of logits [rows][n] (value-descending; ties to the lower index).  idx_map (optional) maps a column to a token id.
 /// scratch: rows * kDf2TopBlocks * 16 * 2 words.  Outputs val[rows][16] and tok[rows][16].  n <= 4096 * kDf2TopBlocks.

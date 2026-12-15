@@ -153,7 +153,6 @@ static_assert((int) strata::quant::Type::Q5_1 == strata::prefill::fused_tile::kT
               "fused_tile_rule.hpp's wide_pair and kq_flash_kind use ggml's type ids");
 constexpr int T_IQ2_XXS = (int) strata::quant::Type::IQ2_XXS, T_IQ2_XS = (int) strata::quant::Type::IQ2_XS, T_IQ2_S = (int) strata::quant::Type::IQ2_S,
               T_IQ3_XXS = (int) strata::quant::Type::IQ3_XXS, T_IQ3_S = (int) strata::quant::Type::IQ3_S, T_IQ4_XS = (int) strata::quant::Type::IQ4_XS,
-              T_IQ1_M = (int) strata::quant::Type::IQ1_M,
               T_IQ4_NL = (int) strata::quant::Type::IQ4_NL, T_Q2_0 = (int) strata::quant::Type::Q2_0,
               // Aurora (opt-in, HIP gfx11 only): Unsloth UD-Q4_K_XL's experts - gate/up Q4_K (one layer Q5_K), down Q5_1
               // (five layers Q8_0).  Their weights are w = d_w q + m_w (a minimum), so a sub-block's dot is
@@ -190,7 +189,6 @@ __host__ __device__ constexpr bool is_tq(int t) { return t == T_TQ2_T || t == T_
 __host__ __device__ constexpr int tq_k(int t) { return t == T_TQK6 ? 6 : t == T_TQK7 ? 7 : 8; }
 static_assert(sizeof(block_iq2_xxs) == 66 && sizeof(block_iq2_xs) == 74 && sizeof(block_iq2_s) == 82 &&
               sizeof(block_iq3_xxs) == 98 && sizeof(block_iq3_s) == 110 && sizeof(block_iq4_xs) == 136 &&
-              sizeof(block_iq1_m) == 56 &&
               sizeof(block_iq4_nl) == 18 && sizeof(block_q2_0) == 18 && sizeof(block_q4_K) == 144 &&
               sizeof(block_q5_K) == 176 && sizeof(block_q5_0) == 22 && sizeof(block_q5_1) == 24 && sizeof(block_q8_0) == 34 &&
               sizeof(block_q6_K) == 210 && sizeof(block_nvfp4) == 36,
@@ -198,7 +196,7 @@ static_assert(sizeof(block_iq2_xxs) == 66 && sizeof(block_iq2_xs) == 74 && sizeo
 
 // block bytes, scale per 16 values, codebook bytes in shared memory
 __host__ __device__ constexpr int block_bytes(int t) {
-    return t == T_IQ1_M ? 56 : t == T_IQ2_XXS ? 66 : t == T_IQ2_XS ? 74 : t == T_IQ2_S ? 82 : t == T_IQ3_XXS ? 98 : t == T_IQ3_S ? 110
+    return t == T_IQ2_XXS ? 66 : t == T_IQ2_XS ? 74 : t == T_IQ2_S ? 82 : t == T_IQ3_XXS ? 98 : t == T_IQ3_S ? 110
          : t == T_IQ4_XS ? 136 : t == T_Q4_K ? 144 : t == T_Q5_K ? 176 : t == T_Q5_0 ? 22 : t == T_Q5_1 ? 24 : t == T_Q8_0 ? 34
          : t == T_Q6_K ? 210 : t == T_NVFP4 ? 36 : t == T_TQ2_T ? 34 : t == T_TQK6 ? 26 : t == T_TQK7 ? 30 : 18;
 }
@@ -207,9 +205,9 @@ __host__ __device__ constexpr bool has_min(int t) { return t == T_Q4_K || t == T
 __host__ __device__ constexpr int raw_words(int t) {
     return t == T_Q4_K ? 10 : t == T_Q5_K ? 18 : t == T_Q5_0 ? 6 : t == T_Q5_1 ? 6 : t == T_Q8_0 ? 9 : t == T_Q6_K ? 18 : t == T_TQ2_T ? 4 : 5;
 }
-__host__ __device__ constexpr bool per16(int t) { return t == T_IQ1_M || t == T_IQ2_XS || t == T_IQ2_S || t == T_Q6_K || t == T_NVFP4; }
+__host__ __device__ constexpr bool per16(int t) { return t == T_IQ2_XS || t == T_IQ2_S || t == T_Q6_K || t == T_NVFP4; }
 __host__ __device__ constexpr int grid_bytes(int t) {
-    return t == T_IQ1_M ? 2048 * 4 : t == T_IQ2_XXS ? 256 * 8 : t == T_IQ2_XS ? 512 * 8 : t == T_IQ2_S ? 1024 * 8 : t == T_IQ3_XXS ? 256 * 4
+    return t == T_IQ2_XXS ? 256 * 8 : t == T_IQ2_XS ? 512 * 8 : t == T_IQ2_S ? 1024 * 8 : t == T_IQ3_XXS ? 256 * 4
          : t == T_IQ3_S ? 512 * 4 : is_tq(t) ? 2048 * 2 : 0;   // (the trellis types: the int8 codebook tq_lut_i8, 2,048 points of two int8)
 }
 // ---- weight staging (CUDA sm_80+): the 512-thread 128-row instances of the formats below copy each weight row's slot into shared memory with 16-byte
@@ -228,8 +226,7 @@ __host__ __device__ constexpr bool sw_on(int t, bool gu) {
 #else
     // (the K-quant downs: Q5_K / Q6_K rows of 256-value super-blocks, i.e. a K that is a multiple of 256 - Qwen3.6's n_ff 512; the Flash-Next geometry (640) has none; the K-quant gate/up Q4_K / Q5_K:
     // their K is the model width, 2,560 / 2,048 = 10 / 8 super-blocks)
-    return gu ? (t == T_IQ1_M || t == T_IQ2_XXS || t == T_IQ2_XS || t == T_IQ2_S ||
-                 t == T_IQ3_XXS || t == T_IQ3_S || t == T_IQ4_XS || t == T_Q8_0 || t == T_Q6_K || t == T_Q4_K || t == T_Q5_K)
+    return gu ? (t == T_IQ3_XXS || t == T_IQ3_S || t == T_IQ4_XS || t == T_Q8_0 || t == T_Q6_K || t == T_Q4_K || t == T_Q5_K)
               : (t == T_IQ4_NL || t == T_Q8_0 || t == T_Q5_0 || ((t == T_Q5_K || t == T_Q6_K || t == T_IQ4_XS) && D_ROWS_K % 256 == 0));
 #endif
 }
@@ -535,15 +532,7 @@ __device__ __forceinline__ uint32_t ld32a(const uint8_t* p) {
 }
 template <int T, int NW> __device__ __forceinline__ void load_unit(const uint8_t* bp, int ib, uint32_t (&w)[NW]) {
     static_assert(NW >= raw_words(T), "raw words");
-    if constexpr (T == T_IQ1_M) {
-        const uint32_t s0 = ld16(bp + 48), s1 = ld16(bp + 50), s2 = ld16(bp + 52), s3 = ld16(bp + 54);
-        const uint32_t dh = (s0 >> 12) | ((s1 >> 8) & 0x00F0u) | ((s2 >> 4) & 0x0F00u) | (s3 & 0xF000u);
-        const uint32_t scw = ld16(bp + 48 + 2 * (ib >> 1));
-        const uint32_t sc6 = (scw >> (6 * (ib & 1))) & 0x3Fu;
-        w[0] = ld32(bp + 4 * ib);
-        w[1] = ld16(bp + 32 + 2 * ib);
-        w[2] = dh | (sc6 << 16);
-    } else if constexpr (T == T_IQ2_XXS) {
+    if constexpr (T == T_IQ2_XXS) {
         w[0] = ld32(bp + 2 + 8 * ib); w[1] = ld32(bp + 6 + 8 * ib); w[2] = ld16(bp);
     } else if constexpr (T == T_IQ2_XS) {
         w[0] = ld32(bp + 2 + 8 * ib); w[1] = ld32(bp + 6 + 8 * ib); w[2] = ld16(bp) | ((uint32_t) bp[66 + ib] << 16);
@@ -653,15 +642,7 @@ template <class L> __device__ __forceinline__ uint32_t lw(L& l, const uint8_t* p
 }
 template <int T, class L, int NW> __device__ __forceinline__ void load_unit_l(L& l, const uint8_t* bp, int ib, uint32_t (&w)[NW]) {
     static_assert(NW >= raw_words(T), "raw words");
-    if constexpr (T == T_IQ1_M) {
-        const uint32_t s0 = l.h(bp + 48), s1 = l.h(bp + 50), s2 = l.h(bp + 52), s3 = l.h(bp + 54);
-        const uint32_t dh = (s0 >> 12) | ((s1 >> 8) & 0x00F0u) | ((s2 >> 4) & 0x0F00u) | (s3 & 0xF000u);
-        const uint32_t scw = l.h(bp + 48 + 2 * (ib >> 1));
-        const uint32_t sc6 = (scw >> (6 * (ib & 1))) & 0x3Fu;
-        w[0] = lw(l, bp + 4 * ib);
-        w[1] = l.h(bp + 32 + 2 * ib);
-        w[2] = dh | (sc6 << 16);
-    } else if constexpr (T == T_IQ2_XXS || T == T_Q2_0) {
+    if constexpr (T == T_IQ2_XXS || T == T_Q2_0) {
         w[0] = lw(l, bp + 2 + 8 * ib); w[1] = lw(l, bp + 6 + 8 * ib); w[2] = l.h(bp);
     } else if constexpr (T == T_IQ2_XS) {
         w[0] = lw(l, bp + 2 + 8 * ib); w[1] = lw(l, bp + 6 + 8 * ib);
@@ -785,23 +766,6 @@ __device__ __forceinline__ void convert(const uint32_t (&w)[NW], const uint8_t* 
             q[j] = (uint32_t) lut[x >> 21] | ((uint32_t) lut[(x >> 10) & 2047u] << 16);
         }
         s0 = s1 = half_at(w[3]) * TQ_LUT_I8_SCALE;
-    } else if constexpr (T == T_IQ1_M) {
-        // Exact signed int8 decode: 8 * (v + delta) in {-9, -7, -1, +1, +7, +9} with per-16 scale d * (2*sc + 1) / 8.
-        const uint32_t* g = (const uint32_t*) grid;
-#pragma unroll
-        for (int l = 0; l < 4; ++l) {
-            const uint32_t qhl = (w[1] >> (4 * l)) & 0xFu;
-            const uint32_t e = g[((w[0] >> (8 * l)) & 255u) | ((qhl & 7u) << 8)];
-            const uint32_t sub = (qhl & 8u) ? 0x09090909u : 0x07070707u;
-            const uint32_t g0 = (e & 0x0F0F0F0Fu) << 3;
-            const uint32_t g1 = ((e >> 4) & 0x0F0F0F0Fu) << 3;
-            q[2 * l]     = ((g0 | 0x80808080u) - sub) ^ 0x80808080u;
-            q[2 * l + 1] = ((g1 | 0x80808080u) - sub) ^ 0x80808080u;
-        }
-        const float d = half_at(w[2]);
-        const uint32_t sc = w[2] >> 16;
-        s0 = d * (float) (2 * (sc & 7u) + 1) * 0.125f;
-        s1 = d * (float) (2 * ((sc >> 3) & 7u) + 1) * 0.125f;
     } else if constexpr (T == T_IQ2_XXS) {
         const uint2* g = (const uint2*) grid;
 #pragma unroll
@@ -891,8 +855,7 @@ __device__ __forceinline__ void convert(const uint32_t (&w)[NW], const uint8_t* 
 }
 
 template <int T> __device__ __forceinline__ const void* grid_src() {
-    if constexpr (T == T_IQ1_M) return iq1s_grid_gpu;
-    else if constexpr (T == T_IQ2_XXS) return iq2xxs_grid;
+    if constexpr (T == T_IQ2_XXS) return iq2xxs_grid;
     else if constexpr (T == T_IQ2_XS) return iq2xs_grid;
     else if constexpr (T == T_IQ2_S) return iq2s_grid;
     else if constexpr (T == T_IQ3_XXS) return iq3xxs_grid;
@@ -1075,723 +1038,26 @@ __device__ __forceinline__ void down_epilogue_coalesced(uint8_t* __restrict__ sm
 #endif
 
 template <int NT> using BatchOf = std::conditional_t<NT == THREADS, Batch, WideBatch>;
-template <int WT, bool GU, int WW, int NT = THREADS, bool F16 = false, bool DM16 = false>
+template <int WT, bool GU, int WW, int NT = THREADS, bool F16 = false>
 __global__ void __launch_bounds__(NT, NT == THREADS ? 1 : 2)
 native_kernel(const BatchOf<NT> b, const NativeGeom geo, const Tables tb, const uint8_t* __restrict__ act,
               const int32_t* __restrict__ src, uint8_t* __restrict__ out, float* __restrict__ dm) {
-#if defined(__CUDA_ARCH__) && __CUDA_ARCH__ >= 750
-    constexpr int TR = tile_rows(WW, NT), WR = weight_rows(WW);
-    static_assert(2 * WR <= NT, "every decode unit is a thread of the block");
-    constexpr int WLDX = F16 ? WLDH : WLD;
-    constexpr int WT_BYTES = WR * WLDX, WS_FLOATS = F16 ? 0 : WR * 4, ACT_STAGE = TR * AB;
-    constexpr bool TWO_PASS = NT != THREADS;   // the two-pass loads (load_unit_l) only in the opt-in NT = 256 kernels
-    static_assert(!(TWO_PASS && WT == T_Q5_0), "the NT = 256 kernels have no Q5_0 form");
-    static_assert(!(TWO_PASS && (has_min(WT) || WT == T_Q8_0 || WT == T_Q6_K || is_tq(WT))), "the NT = 256 kernels have no K-quant / Q5_1 / Q8_0 / Q6_K / trellis form");
-    constexpr bool SWT = sw_inst(WT, GU, WW, NT, F16) && ASTAGES_DEV == ASTAGES;   // weight staging (see sw_on)
-    // (A1b) the K-quant gate/up's lean loads (kq_lean_load); a staged K-quant DOWN (Q5_K / Q6_K, K = 512) gathers the same lean words from its slot's windows (sw_q5 / sw_q6)
-    constexpr bool KLEAN = (GU && (WT == T_Q4_K || WT == T_Q5_K || WT == T_Q6_K)) || (SWT && !GU && (WT == T_Q5_K || WT == T_Q6_K));
-    constexpr int RAW = KLEAN ? kq_lean_words<WT>() : raw_words(WT) > 5 ? raw_words(WT) : 5;   // the raw words of a sub-block: 5, Q5_0's 6
-    constexpr int NS = (GU ? GU_ROWS_K : D_ROWS_K) / 64;   // 64-value stages along K
-    constexpr int NFB = (GU ? GU_ROWS_N : D_ROWS_N) / WR;          // weight-row blocks per tile
-    static_assert(GU_ROWS_N % WR == 0 && D_ROWS_N % WR == 0, "the weight rows of a product are whole work items (2 n_ff and n_embd are multiples of 64 WW)");
-    constexpr int ACT_LD = NS * AB;                       // bytes per activation row: 3200 (a token), 800 (a row's H)
-    constexpr int BS = block_bytes(WT);
-    constexpr bool K16 = per16(WT);
-    // weight staging (see sw_on): this instance's slots, its activation depth, and a ring at the end of shared memory
-    constexpr int AST = SWT ? kSwAst : ASTAGES_DEV;
-    constexpr int SW_SPB = sw_spb(WT, GU), SW_SB = sw_slot_bytes(WT, GU), SW_NCH = sw_chunks(WT, GU), SW_ROW = 16 * SW_NCH;
-    static_assert(!SWT || (NS % SW_SPB == 0 && SW_SPB >= AST - 1), "staging: whole slots a row, and deep enough for the ring (a slot is read until two stages after the next copy is issued)");
-    static_assert(!SWT || smem_bytes(WT, WW, ASTAGES, NT, F16, GU) <= kSmemOptIn, "staging: the ring does not fit the shared memory a block can get");
-    extern __shared__ __align__(16) uint8_t smem[];
-    uint8_t* wt = smem;                                               // [2][WR][WLD] decoded int8 weights
-    float* ws = (float*) (smem + 2 * WT_BYTES);                       // [2][WR][4] their scales per 16 values
-    uint8_t* stages = (uint8_t*) (ws + 2 * WS_FLOATS);                // [AST][TR][AB] activations
-    int* srow = (int*) (stages + AST * ACT_STAGE);                    // [TR] the activation row of each tile row
-    uint8_t* sgrid = (uint8_t*) (srow + TR);                          // the codebook
-    uint8_t* sraw = sgrid + grid_bytes(WT);                           // staged: [2][WR][SW_ROW] the slots' raw bytes (16-byte aligned: every size before it is a multiple of 16)
-
-    const int tid = threadIdx.x, lane = tid & 31, warp = tid >> 5, g = lane >> 2, tig = lane & 3;
-    const int wf = warp % WW, nb0 = 16 * (warp / WW);
-    if constexpr (grid_bytes(WT) > 0) {
-        const uint32_t* gs = (const uint32_t*) grid_src<WT>();
-        for (int i = tid; i < grid_bytes(WT) / 4; i += NT) ((uint32_t*) sgrid)[i] = gs[i];
-    }
-    uint32_t kv[4] = {0, 0, 0, 0};
-    if constexpr (WT == T_IQ4_XS || WT == T_IQ4_NL) {
-#pragma unroll
-        for (int k = 0; k < 16; ++k) kv[k >> 2] |= (uint32_t) (uint8_t) kvalues_iq4nl[k] << (8 * (k & 3));
-    }
-    if constexpr (WT == T_NVFP4) {   // the doubled E2M1 values
-#pragma unroll
-        for (int k = 0; k < 16; ++k) kv[k >> 2] |= (uint32_t) (uint8_t) kvalues_fp4[k] << (8 * (k & 3));
-    }
-    // Local weight rows: m tile i of warp wf is rows 64 wf + 16 i.. (mma rows g and g + 8: rows +g and +8+g).  For
-    // gate/up a tile is 8 features, its gate rows then its up rows, so a lane holds gate and up of one feature.  The
-    // fragments come by ldmatrix: lane l gives the address of row (l & 7) of matrix l >> 3 - A: {rows 0-7, rows 8-15}
-    // x {bytes 0-15, 16-31} of a 32-value chunk; B: {tokens nb0 + 0-7, + 8-15} x {bytes 0-15, 16-31}.
-    const int lm = lane >> 3, l8 = lane & 7;
-    const int a_off = (64 * wf + 8 * (lm & 1) + l8) * WLDX + 16 * (lm >> 1);
-    const int b_off = (nb0 + 8 * (lm >> 1) + l8) * AB + 16 * (lm & 1);
-    // this thread's decode unit (the first 2 WR threads): local weight row ur, sub-block uj of each stage
-    const bool dec = tid < 2 * WR;
-    const int ur = dec ? tid >> 1 : 0, uj = tid & 1;
-    const int t0 = tb.ts[b.e0], nwork = (tb.ts[b.e1] - t0) * NFB;
-    for (int w = blockIdx.x; w < nwork; w += gridDim.x) {
-        const int2 tl = tb.tiles[t0 + w / NFB];
-        const int fb = w % NFB, e = tl.x, row0 = tl.y;
-        if ((row0 - tb.off[e]) % TR != 0) continue;              // a 64-row tile inside an earlier item's TR rows
-        const int nrows = min(TR, tb.off[e + 1] - row0);
-        const uint8_t* blob = b.blob[e - b.e0];
-        const int rbase = fb * WR;
-        // NVFP4: the expert's weight_scale_2 values, the blob's 16-byte tail {s_gate, s_up, s_down, 0} behind the down matrix (cpu::NativeFmt::tail_off = down_off + d_row n_embd), go on the
-        // FP32 products: gate by s_gate and up by s_up before the SwiGLU, down by s_down as the rows are written.  Each scale stays on its own projection (NVFP4.md, "Where the global
-        // scales go"); H and the int8 activations keep FP32 scales, so the ~1e-4 values never meet an FP16 range.  (The tail is read with 16-bit loads: the blob is 2-byte aligned.)
-        float t_gate = 1.0f, t_up = 1.0f, t_down = 1.0f;
-        if constexpr (WT == T_NVFP4) {
-            const uint8_t* tl = blob + geo.down_off + geo.d_row * (size_t) D_ROWS_N;
-            if constexpr (GU) { t_gate = __uint_as_float(ld32(tl)); t_up = __uint_as_float(ld32(tl + 4)); }
-            else t_down = __uint_as_float(ld32(tl + 8));
-        }
-        // local row ur: gate/up - feature (WR / 2) fb + 8 (ur >> 4) + (ur & 7), its up row when bit 3 is set
-        const uint8_t* wrow = GU ? blob + ((ur & 8) ? geo.up_off : 0) +
-                                       (size_t) (fb * (WR / 2) + 8 * (ur >> 4) + (ur & 7)) * geo.gu_row
-                                 : blob + geo.down_off + (size_t) (rbase + ur) * geo.d_row;
-#if defined(__CUDA_ARCH__) && __CUDA_ARCH__ >= 1200
-        const bool wrow_al16 = ((uintptr_t) wrow & 15u) == 0u;
-#endif
-        // gate/up in Q2_0 (64-value blocks): a block per stage, as the down rows read theirs; in Q8_0 (32-value blocks, CUDA
-        // STRATA_PF_FUSED_Q8GU=1): two blocks a stage, as the Q8_0 down rows read theirs
-        constexpr bool GU256 = (GU || ((WT == T_Q4_K || WT == T_Q5_K || WT == T_Q6_K || WT == T_IQ4_XS || iq_down_format(WT)) && D_ROWS_K % 256 == 0)) && WT != T_Q2_0 && WT != T_Q8_0 && WT != T_NVFP4 && !is_tq(WT);   // (a K-quant DOWN walks its 256-value super-blocks too, when n_ff is a multiple of 256: Qwen3.6's 512)
-        constexpr bool B128 = is_tq(WT);   // (CUDA, STRATA_PF_FUSED_TQ=1) 128-value blocks, gate/up and down: a block per two stages, sub-blocks 0-3
-        auto unit = [&](int s) -> const uint8_t* {                  // the block of stage s's sub-block
-            if (B128) return wrow + (s >> 1) * BS;
-            if (GU256) return wrow + (s >> 2) * BS;
-            return (WT == T_IQ4_NL || WT == T_Q5_0 || WT == T_Q5_1 || WT == T_Q8_0) ? wrow + (2 * s + uj) * BS : wrow + s * BS;   // 32-value blocks: two a stage
-        };
-        auto sub = [&](int s) { return B128 ? 2 * (s & 1) + uj : GU256 ? 2 * (s & 3) + uj : uj; };
-        // (staging) slot j of every weight row of the item into ring slot j & 1: each row's slot is the 16-byte chunks of the aligned window around its bytes (a
-        // chunk that starts past the slot's end is not copied; the others stay inside the aligned 16 bytes of a valid byte)
-        auto sw_copy = [&](int j) {
-            if constexpr (SWT) {
-                if (j >= NS / SW_SPB) return;
-                uint8_t* d = sraw + (j & 1) * (WR * SW_ROW);
-                for (int c = tid; c < WR * SW_NCH; c += NT) {
-                    const int rr = c / SW_NCH, k = c - SW_NCH * rr;       // weight row rr of the item (the numbering of ur above)
-                    const uint8_t* rp = GU ? blob + ((rr & 8) ? geo.up_off : 0) + (size_t) (fb * (WR / 2) + 8 * (rr >> 4) + (rr & 7)) * geo.gu_row
-                                           : blob + geo.down_off + (size_t) (rbase + rr) * geo.d_row;
-                    if constexpr (WT == T_Q6_K) {   // slot j = half n of super-block j / 2: three windows, chunks 0-4 ql (64 B), 5-7 qh (32 B), 8-9 scales + d (the bytes up to the end of d)
-                        const uint8_t* bb = rp + (size_t) (j >> 1) * BS;
-                        const int n = j & 1;
-                        const uint8_t *a, *e;
-                        int dk;
-                        if (k < 5) { a = bb + 64 * n; e = a + 64; dk = k; }
-                        else if (k < 8) { a = bb + 128 + 32 * n; e = a + 32; dk = k - 5; }
-                        else { a = bb + 192 + 8 * n; e = bb + 210; dk = k - 8; }
-                        const uint8_t* cs = (const uint8_t*) ((uintptr_t) a & ~(uintptr_t) 15) + 16 * dk;
-                        if (cs < e) cp16(d + rr * SW_ROW + 16 * k, cs);
-                    } else if constexpr (WT == T_Q5_K) {   // (down) slot j = half n of super-block j / 2: chunks 0-4 qs of the two stages (64 B at 48 + 64 n), 5-7 qh (32 B at 16), 8-9 d, dmin, scales (16 B at 0)
-                        const uint8_t* bb = rp + (size_t) (j >> 1) * BS;
-                        const int n = j & 1;
-                        const uint8_t *a, *e;
-                        int dk;
-                        if (k < 5) { a = bb + 48 + 64 * n; e = a + 64; dk = k; }
-                        else if (k < 8) { a = bb + 16; e = a + 32; dk = k - 5; }
-                        else { a = bb; e = a + 16; dk = k - 8; }
-                        const uint8_t* cs = (const uint8_t*) ((uintptr_t) a & ~(uintptr_t) 15) + 16 * dk;
-                        if (cs < e) cp16(d + rr * SW_ROW + 16 * k, cs);
-                    } else {   // (the S1 form, unchanged)
-                        const uint8_t* a = rp + (size_t) j * SW_SB;
-                        const uint8_t* cs = (const uint8_t*) ((uintptr_t) a & ~(uintptr_t) 15) + 16 * k;
-                        if (cs < a + SW_SB) cp16(d + rr * SW_ROW + 16 * k, cs);
-                    }
-                }
-            }
-        };
-        // (staging) the shared-memory address that stands for unit(s): the same bytes at the same offset inside the window
-        auto sw_unit = [&](int s) -> const uint8_t* {
-            static_assert(!SWT || GU256 || sw_b32(WT), "staging: the gate/up i-quants' 256-value blocks and the 32-value-block formats (IQ4_NL, Q5_0, Q8_0) only");
-            const int j = s / SW_SPB, si = s - SW_SPB * j;
-            const uint8_t* p0 = sraw + (j & 1) * (WR * SW_ROW) + ur * SW_ROW + ((uintptr_t) (wrow + (size_t) j * SW_SB) & 15);
-            if constexpr (GU256) return p0;
-            else return p0 + (2 * si + uj) * BS;   // 32-value blocks (IQ4_NL / Q5_0 / Q8_0, gate/up or down): two a stage
-        };
-        // (staging, Q6_K gate/up) kq_lean_load<T_Q6_K>'s 14 words from the three gathered windows: the same bytes at the same offsets inside each window (ql: bb + 64 n + 32 (r & 1) + ..., qh:
-        // bb + 128 + 32 n + 16 uj + ..., scales / d: bb + 192 + 8 n + 2 r and bb + 208), bb = the slot's super-block
-        auto sw_q6 = [&](int s, uint32_t (&w)[RAW]) {
-            if constexpr (SWT && WT == T_Q6_K) {
-                const int j = s >> 1, n = j & 1, r = sub(s) & 3;
-                const uint8_t* slot = sraw + (j & 1) * (WR * SW_ROW) + ur * SW_ROW;
-                const uint8_t* bb = wrow + (size_t) (j >> 1) * BS;
-#if defined(__CUDA_ARCH__) && __CUDA_ARCH__ >= 1200
-                const unsigned oa = (unsigned) ((uintptr_t) bb & 15u);
-                const unsigned sh = (oa & 3u) << 3;
-                const uint32_t* pa32 = reinterpret_cast<const uint32_t*>(slot + 32 * (r & 1) + (oa & ~3u));
-                const uint32_t* pb32 = reinterpret_cast<const uint32_t*>(slot + 80 + 16 * uj + (oa & ~3u));
-                if (sh == 0u) {
-#pragma unroll
-                    for (int k = 0; k < 8; ++k) w[k] = pa32[k];
-#pragma unroll
-                    for (int k = 0; k < 4; ++k) w[8 + k] = pb32[k];
-                } else {
-                    uint32_t prev = pa32[0];
-#pragma unroll
-                    for (int k = 0; k < 8; ++k) {
-                        const uint32_t cur = pa32[k + 1];
-                        w[k] = __funnelshift_r(prev, cur, sh);
-                        prev = cur;
-                    }
-                    prev = pb32[0];
-#pragma unroll
-                    for (int k = 0; k < 4; ++k) {
-                        const uint32_t cur = pb32[k + 1];
-                        w[8 + k] = __funnelshift_r(prev, cur, sh);
-                        prev = cur;
-                    }
-                }
-                const uint8_t* pq = slot + 128 + ((uintptr_t) (bb + 192 + 8 * n) & 15);
-#else
-                const uint8_t* pa = slot + ((uintptr_t) (bb + 64 * n) & 15);
-                const uint8_t* pb = slot + 80 + ((uintptr_t) (bb + 128 + 32 * n) & 15);
-                const uint8_t* pq = slot + 128 + ((uintptr_t) (bb + 192 + 8 * n) & 15);
-#pragma unroll
-                for (int k = 0; k < 8; ++k) w[k] = ld32(pa + 32 * (r & 1) + 4 * k);
-#pragma unroll
-                for (int k = 0; k < 4; ++k) w[8 + k] = ld32(pb + 16 * uj + 4 * k);
-#endif
-                w[12] = ld16(pq + 16 - 8 * n) | (ld16(pq + 2 * r) << 16);
-                w[13] = (uint32_t) r;
-            }
-        };
-        // (staging, Q5_K down) kq_lean_load<T_Q5_K>'s 10 words from the three windows: the same bytes at the same offsets inside each (qs: bb + 48 + 32 (s & 3) + 16 uj, in the slot's
-        // window from bb + 48 + 64 n that is 32 (s & 1) + 16 uj; qh: bb + 16 + 16 uj; d / dmin / scales: bb, bb + 4), bb = the slot's super-block
-        auto sw_q5 = [&](int s, uint32_t (&w)[RAW]) {
-            if constexpr (SWT && WT == T_Q5_K) {
-                const int j = s >> 1, n = j & 1, ib = sub(s);
-                const uint8_t* slot = sraw + (j & 1) * (WR * SW_ROW) + ur * SW_ROW;
-#if defined(__CUDA_ARCH__) && __CUDA_ARCH__ >= 1200
-                if (wrow_al16) {   // BS=176 is a multiple of 16 -> 3x LDS.128
-                    const uint4 qv = *reinterpret_cast<const uint4*>(slot + 32 * (s & 1) + 16 * uj);
-                    const uint4 hv = *reinterpret_cast<const uint4*>(slot + 80 + 16 * uj);
-                    const uint4 dv = *reinterpret_cast<const uint4*>(slot + 128);
-                    w[0] = qv.x; w[1] = qv.y; w[2] = qv.z; w[3] = qv.w;
-                    kq_unpack_hdr16(dv, ib, w[4], w[5]);
-                    w[6] = hv.x; w[7] = hv.y; w[8] = hv.z; w[9] = hv.w;
-                    return;
-                }
-#endif
-                const uint8_t* bb = wrow + (size_t) (j >> 1) * BS;
-                const uint8_t* pq = slot + ((uintptr_t) (bb + 48 + 64 * n) & 15) + 32 * (s & 1) + 16 * uj;
-                const uint8_t* ph = slot + 80 + ((uintptr_t) (bb + 16) & 15) + 16 * uj;
-                const uint8_t* pd = slot + 128 + ((uintptr_t) bb & 15);
-#pragma unroll
-                for (int k = 0; k < 4; ++k) w[k] = ld32a(pq + 4 * k);
-                w[4] = ld32a(pd);
-                const uint8_t* sc = pd + 4;
-                w[5] = ib < 4 ? (uint32_t) sc[ib] | ((uint32_t) sc[ib + 4] << 8)
-                              : (uint32_t) sc[ib + 4] | ((uint32_t) sc[ib - 4] << 8) | ((uint32_t) sc[ib] << 16);
-                w[5] |= (uint32_t) ib << 24;
-#pragma unroll
-                for (int k = 0; k < 4; ++k) w[6 + k] = ld32a(ph + 4 * k);
-            }
-        };
-        auto load_sw = [&](int s, uint32_t (&w)[RAW]) {
-            if constexpr (SWT) {
-                if constexpr (WT == T_Q5_K) sw_q5(s, w);
-                else if constexpr (WT == T_Q6_K) sw_q6(s, w);
-                else if constexpr (WT == T_Q4_K && GU) {
-#if defined(__CUDA_ARCH__) && __CUDA_ARCH__ >= 1200
-                    if (wrow_al16) {   // BS=144 is a multiple of 16 -> 2x LDS.128
-                        const int j = s / SW_SPB;
-                        const uint8_t* p0 = sraw + (j & 1) * (WR * SW_ROW) + ur * SW_ROW;
-                        kq_lean_load_al16<WT>(p0, sub(s), uj, w);
-                    } else {
-                        kq_lean_load<WT>(sw_unit(s), sub(s), uj, w);
-                    }
-#else
-                    kq_lean_load<WT>(sw_unit(s), sub(s), uj, w);   // (K-quant gate/up: the lean words from the slot, as the unstaged path reads them from the block)
-#endif
-                } else load_unit<WT>(sw_unit(s), sub(s), w);
-            }
-        };
-        // the weight bytes into L2 ahead of the register loads (one stage ahead only - less than a DRAM round trip):
-        // gate/up PF super-blocks ahead (the row's two threads take a block's first and last line), down the whole row
-        // slice at once (180 or 360 bytes a row)
-        constexpr int PF = 2;
-        constexpr int SBB = WT == T_Q2_0 || WT == T_NVFP4 ? 4 * BS : WT == T_Q8_0 ? 8 * BS : is_tq(WT) ? 2 * BS : BS;   // bytes per 256 values of a row
-        auto prefetch_sb = [&](int sb) {
-            if (dec && sb < GU_ROWS_K / 256) pf_l2(wrow + sb * SBB + (uj ? SBB - 1 : 0));
-        };
-        if constexpr (SWT) {   // staged: the weight bytes come by cp.async below, no L2 prefetch
-        } else if (GU) {
-#pragma unroll
-            for (int sb = 0; sb < PF; ++sb) prefetch_sb(sb);
-        } else if (dec) {
-            for (size_t o = 128 * (size_t) uj; o < geo.d_row + 127; o += 256) pf_l2(wrow + min(o, geo.d_row - 1));
-        }
-        __syncthreads();                                          // the previous item is done with the buffers
-        if (tid < TR) srow[tid] = tid < nrows ? (GU ? src[row0 + tid] : row0 + tid) : -1;
-        __syncthreads();                                          // srow
-        // the rows past the item's end are not loaded: a warp entirely past it skips the products, and the columns
-        // of a partial one are never written (no reduction mixes columns)
-#if defined(__CUDA_ARCH__) && __CUDA_ARCH__ >= 800
-        auto load_act = [&](int s, int slot) {
-            uint8_t* st = stages + slot * ACT_STAGE;
-            for (int c = tid; c < TR * 5; c += NT) {
-                const int r = c / 5, q = c % 5;
-                if (r < nrows) cp16(st + r * AB + q * 16, act + (size_t) srow[r] * ACT_LD + s * AB + q * 16);
-            }
-        };
-#else
-        auto load_act = [&](int s) {
-            uint8_t* st = stages + (s % AST) * ACT_STAGE;
-            for (int c = tid; c < TR * 5; c += NT) {
-                const int r = c / 5, q = c % 5;
-                if (r < nrows) cp16(st + r * AB + q * 16, act + (size_t) srow[r] * ACT_LD + s * AB + q * 16);
-            }
-        };
-#endif
-        auto put = [&](const uint32_t (&raw)[RAW], int buf) {
-            if (!dec) return;
-            uint32_t q[8];
-            float s0, s1;
-            if constexpr (KLEAN) {   // load_unit's words back from the lean ones (a shuffle with the row's other thread)
-                uint32_t f[raw_words(WT)];
-                kq_lean_expand<WT>(raw, uj, f);
-                convert<WT>(f, sgrid, kv, q, s0, s1);
-            } else
-            convert<WT>(raw, sgrid, kv, q, s0, s1);
-            if constexpr (F16) {   // two 16-value groups of 8 half2 words (the permuted order above)
-                uint4* d = (uint4*) (wt + buf * WT_BYTES + ur * WLDX + 64 * uj);
-#pragma unroll
-                for (int k = 0; k < 2; ++k) {
-                    const __half2 sc = __float2half2_rn(k ? s1 : s0);
-                    uint32_t lo[4], hi[4];
-#pragma unroll
-                    for (int w = 0; w < 4; ++w) i8x4_h2(q[4 * k + w], sc, lo[w], hi[w]);
-                    d[2 * k] = make_uint4(lo[0], lo[1], lo[2], lo[3]);
-                    d[2 * k + 1] = make_uint4(hi[0], hi[1], hi[2], hi[3]);
-                }
-            } else {
-            uint4* d = (uint4*) (wt + buf * WT_BYTES + ur * WLD + 32 * uj);
-            d[0] = make_uint4(q[0], q[1], q[2], q[3]);
-            d[1] = make_uint4(q[4], q[5], q[6], q[7]);
-            *(float2*) (ws + buf * WS_FLOATS + ur * 4 + 2 * uj) = make_float2(s0, s1);
-            }
-        };
-#pragma unroll
-        for (int s = 0; s < AST - 1; ++s) {
-#if defined(__CUDA_ARCH__) && __CUDA_ARCH__ >= 800
-            if (s < NS) load_act(s, s);
-#else
-            if (s < NS) load_act(s);
-#endif
-            if constexpr (SWT) { if (s < 2) sw_copy(s); }   // slots 0 and 1 go with the first two activation groups
-            cp_commit();
-        }
-        if constexpr (SWT) {   // slot 0 in; with two-stage slots slot 1 too (its first stage, 2, is read at the end of the first iteration, before any later wait)
-            if constexpr (SW_SPB == 2) cp_wait<0>(); else cp_wait<AST - 2>();
-            __syncthreads();
-        }
-        uint32_t raw[RAW] = {};
-        uint32_t pc[NP];   // stage s + 2's pieces in flight (load_unit_l)
-        // (the two-pass loads exist for the NT = 256 instances' formats only: no Q5_0 instance takes them)
-        auto issue = [&](int s) { if constexpr (TWO_PASS) { LdIssue l{pc, 0}; uint32_t w[5]; load_unit_l<WT>(l, unit(s), sub(s), w); } };
-        auto take = [&](int s) { if constexpr (TWO_PASS) { LdTake l{pc, 0}; load_unit_l<WT>(l, unit(s), sub(s), raw); } };
-        if constexpr (SWT) { if (dec) load_sw(0, raw); } else
-        if constexpr (KLEAN) { if (dec) kq_lean_load<WT>(unit(0), sub(0), uj, raw); } else
-        if (dec) load_unit<WT>(unit(0), sub(0), raw);
-        if (dec && TWO_PASS && 2 < NS) issue(2);
-        put(raw, 0);
-        if constexpr (SWT) { if (dec) load_sw(1, raw); } else
-        if constexpr (KLEAN) { if (dec) kq_lean_load<WT>(unit(1), sub(1), uj, raw); } else
-        if (dec) load_unit<WT>(unit(1), sub(1), raw);
-        // a warp whose rows are all past the tile's end only takes part in the loads
-        const bool on0 = nb0 < nrows, on1 = nb0 + 8 < nrows;
-        float acc[4][2][4];
-#pragma unroll
-        for (int i = 0; i < 4; ++i)
-#pragma unroll
-            for (int n = 0; n < 2; ++n)
-#pragma unroll
-                for (int q = 0; q < 4; ++q) acc[i][n][q] = 0.0f;
-#if defined(__CUDA_ARCH__) && __CUDA_ARCH__ >= 800
-        static_assert(AST == 2 || AST == 3 || AST == 4, "AST ring depth");
-        int cur_slot = 0;
-        for (int s = 0; s < NS; ++s) {
-            const int cs = (AST == 3) ? cur_slot : (s & (AST - 1));
-            const int ls = (AST == 3) ? (cs == 0 ? 2 : cs - 1) : ((s + AST - 1) & (AST - 1));
-            cp_wait<AST - 2>();
-            __syncthreads();
-            if (s + AST - 1 < NS) load_act(s + AST - 1, ls);
-            if constexpr (SWT) { if (s % SW_SPB == SW_SPB - 2) sw_copy(s / SW_SPB + 2); }   // the ring slot's last reader is behind this stage's barrier; the copy is waited for two slots on
-            cp_commit();
-            if (!SWT && GU && (s & 3) == 0) prefetch_sb((s >> 2) + PF);
-            if (on0) {
-                const uint8_t* W = wt + (s & 1) * WT_BYTES;
-                const float* S = ws + (s & 1) * WS_FLOATS;
-                const uint8_t* sa = stages + cs * ACT_STAGE;
-                if constexpr (F16) {
-#pragma unroll
-                    for (int h = 0; h < 2; ++h) {
-                        uint32_t bq[4];                           // {n0 k 0-15, n0 16-31, n1 0-15, n1 16-31}: token nb0 + 8 n + g
-                        ldsm4(bq, sa + b_off + 32 * h);
-                        uint32_t bh[2][2][2];                     // [n][16-value group][b0, b1]
-#pragma unroll
-                        for (int n = 0; n < 2; ++n) {
-                            const __half2 dxh = __float2half2_rn(*(const float*) (sa + (nb0 + 8 * n + g) * AB + 64 + 4 * h));
-#pragma unroll
-                            for (int k = 0; k < 2; ++k) i8x4_h2(bq[2 * n + k], dxh, bh[n][k][0], bh[n][k][1]);
-                        }
-#pragma unroll
-                        for (int i = 0; i < 4; ++i)
-#pragma unroll
-                            for (int k = 0; k < 2; ++k) {
-                                uint32_t a[4];
-                                ldsm4(a, W + a_off + 16 * i * WLDX + 64 * h + 32 * k);
-                                mma16h(acc[i][0], a, bh[0][k][0], bh[0][k][1]);
-                                mma16h(acc[i][1], a, bh[1][k][0], bh[1][k][1]);
-                            }
-                    }
-                } else
-                if constexpr (WT == T_Q2_0 && T75_DEV) {
-                    // Turing, Q2_0: one d per 64 values, so the stage's two halves share their weight scale - each row's dot
-                    // is d (dx_0 dot_0 + dx_1 dot_1): the activation scales per half, then d once
-                    float2 dx[2][2];
-#pragma unroll
-                    for (int n = 0; n < 2; ++n)
-#pragma unroll
-                        for (int cc = 0; cc < 2; ++cc) dx[n][cc] = *(const float2*) (sa + (nb0 + 8 * n + 2 * tig + cc) * AB + 64);
-                    uint32_t bq0[4], bq1[4];                      // the two halves' {n0 0-15, n0 16-31, n1 0-15, n1 16-31}
-                    ldsm4(bq0, sa + b_off);
-                    ldsm4(bq1, sa + b_off + 32);
-#pragma unroll
-                    for (int i = 0; i < 4; ++i) {
-                        uint32_t a0[4], a1[4];
-                        ldsm4(a0, W + a_off + 16 * i * WLD);
-                        ldsm4(a1, W + a_off + 16 * i * WLD + 32);
-                        const float wa = S[(64 * wf + 16 * i + g) * 4], wb = S[(64 * wf + 16 * i + 8 + g) * 4];
-#pragma unroll
-                        for (int n = 0; n < 2; ++n) {
-                            int d0[4], d1[4];
-                            mma32(d0, a0, bq0[2 * n], bq0[2 * n + 1]);
-                            mma32(d1, a1, bq1[2 * n], bq1[2 * n + 1]);
-#pragma unroll
-                            for (int q = 0; q < 4; ++q) {
-                                const float t = fmaf(dx[n][q & 1].y, dotf(d1[q]), dx[n][q & 1].x * dotf(d0[q]));
-                                acc[i][n][q] = fmaf(q < 2 ? wa : wb, t, acc[i][n][q]);
-                            }
-                        }
-                    }
-                } else
-#pragma unroll 1
-                for (int h = 0; h < 2; ++h) {                     // the stage's two 32-value halves
-                    // Load only this half's activation scales (and code sums for has_min formats), halving live scale regs across the 4 m-tiles
-                    float dxh[2][2];
-                    float sxh[2][2];
-#pragma unroll
-                    for (int n = 0; n < 2; ++n)
-#pragma unroll
-                        for (int cc = 0; cc < 2; ++cc) {
-                            const float d = *(const float*) (sa + (nb0 + 8 * n + 2 * tig + cc) * AB + 64 + 4 * h);
-                            dxh[n][cc] = d;
-                            if constexpr (has_min(WT))
-                                sxh[n][cc] = d * (*(const float*) (sa + (nb0 + 8 * n + 2 * tig + cc) * AB + 72 + 4 * h));
-                        }
-                    uint32_t bq[4];                               // {n0 bytes 0-15, n0 16-31, n1 0-15, n1 16-31}
-                    ldsm4(bq, sa + b_off + 32 * h);
-#pragma unroll
-                    for (int i = 0; i < 4; ++i) {
-                        uint32_t a[4];                            // {rows g, g + 8} x {bytes 0-15, 16-31}
-                        ldsm4(a, W + a_off + 16 * i * WLD + 32 * h);
-                        const float2 swa = *(const float2*) (S + (64 * wf + 16 * i + g) * 4 + 2 * h);
-                        const float2 swb = *(const float2*) (S + (64 * wf + 16 * i + 8 + g) * 4 + 2 * h);
-                        const float wa0 = swa.x, wa1 = swa.y, wb0 = swb.x, wb1 = swb.y;
-#pragma unroll
-                        for (int n = 0; n < 2; ++n) {
-                            if constexpr (K16) {
-                                // a scale per 16 weights: the two halves' dots, each times its scale, then d_x
-                                int d0[4], d1[4];
-                                mma16(d0, a[0], a[1], bq[2 * n]);
-                                mma16(d1, a[2], a[3], bq[2 * n + 1]);
-#pragma unroll
-                                for (int q = 0; q < 4; ++q) {
-                                    const float v = fmaf(q < 2 ? wa1 : wb1, dotf(d1[q]), (q < 2 ? wa0 : wb0) * dotf(d0[q]));
-                                    acc[i][n][q] = fmaf(dxh[n][q & 1], v, acc[i][n][q]);
-                                }
-                            } else {
-                                int d[4];
-                                mma32(d, a, bq[2 * n], bq[2 * n + 1]);
-#pragma unroll
-                                for (int q = 0; q < 4; ++q) {
-                                    const float p = (q < 2 ? wa0 : wb0) * (dxh[n][q & 1]);
-                                    acc[i][n][q] = fmaf(p, dotf(d[q]), acc[i][n][q]);
-                                    if constexpr (has_min(WT))   // w = s0 q + s1: + s1 d_x (sum of the codes), as native_w11_kernel
-                                        acc[i][n][q] = fmaf(q < 2 ? wa1 : wb1, sxh[n][q & 1], acc[i][n][q]);
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-            // the next stage's weights (into the other buffer, read after the next barrier).  (Decoding them before
-            // this stage's products instead was slower on the RTX 5070: a layer of 2048 / 3584 / 8192 tokens, IQ2_S
-            // 5.2 / 9.5 / 17.5 ms -> 6.0 / 10.2 / 18.3.)
-            if (s + 1 < NS) {
-                put(raw, (s + 1) & 1);
-                if (dec && s + 2 < NS) {
-                    if constexpr (TWO_PASS) {
-                        take(s + 2);
-                        if (s + 3 < NS) issue(s + 3);
-                    } else {
-                        if constexpr (SWT) load_sw(s + 2, raw); else
-                        if constexpr (KLEAN) kq_lean_load<WT>(unit(s + 2), sub(s + 2), uj, raw); else
-                        load_unit<WT>(unit(s + 2), sub(s + 2), raw);
-                    }
-                }
-            }
-            if constexpr (AST == 3) { if (++cur_slot == 3) cur_slot = 0; }
-        }
-#else
-        for (int s = 0; s < NS; ++s) {
-            cp_wait<AST - 2>();
-            __syncthreads();
-            if (s + AST - 1 < NS) load_act(s + AST - 1);
-            if constexpr (SWT) { if (s % SW_SPB == SW_SPB - 2) sw_copy(s / SW_SPB + 2); }   // the ring slot's last reader is behind this stage's barrier; the copy is waited for two slots on
-            cp_commit();
-            if (!SWT && GU && (s & 3) == 0) prefetch_sb((s >> 2) + PF);
-            if (on0) {
-                const uint8_t* W = wt + (s & 1) * WT_BYTES;
-                const float* S = ws + (s & 1) * WS_FLOATS;
-                const uint8_t* sa = stages + (s % AST) * ACT_STAGE;
-                // the stage's scales: per weight row 4 (per 16 values), per routed row 2 (per 32)
-                float2 dx[2][2];                                  // [n8 tile][column 2 tig + cc]
-#pragma unroll
-                for (int n = 0; n < 2; ++n)
-#pragma unroll
-                    for (int cc = 0; cc < 2; ++cc) dx[n][cc] = F16 ? float2{} : *(const float2*) (sa + (nb0 + 8 * n + 2 * tig + cc) * AB + 64);
-                // (the formats with a minimum, CUDA K-quant opt-in) the activation codes' sums per 32 values, bytes 72-79
-                float2 sx[2][2];
-                if constexpr (has_min(WT)) {
-#pragma unroll
-                    for (int n = 0; n < 2; ++n)
-#pragma unroll
-                        for (int cc = 0; cc < 2; ++cc) {   // (A1b) d_x times the sum, once a stage: the minimum term is then one FMA
-                            const float2 sm = *(const float2*) (sa + (nb0 + 8 * n + 2 * tig + cc) * AB + 72);
-                            sx[n][cc] = make_float2(dx[n][cc].x * sm.x, dx[n][cc].y * sm.y);
-                        }
-                }
-                if constexpr (F16) {
-#pragma unroll
-                    for (int h = 0; h < 2; ++h) {
-                        uint32_t bq[4];                           // {n0 k 0-15, n0 16-31, n1 0-15, n1 16-31}: token nb0 + 8 n + g
-                        ldsm4(bq, sa + b_off + 32 * h);
-                        uint32_t bh[2][2][2];                     // [n][16-value group][b0, b1]
-#pragma unroll
-                        for (int n = 0; n < 2; ++n) {
-                            const __half2 dxh = __float2half2_rn(*(const float*) (sa + (nb0 + 8 * n + g) * AB + 64 + 4 * h));
-#pragma unroll
-                            for (int k = 0; k < 2; ++k) i8x4_h2(bq[2 * n + k], dxh, bh[n][k][0], bh[n][k][1]);
-                        }
-#pragma unroll
-                        for (int i = 0; i < 4; ++i)
-#pragma unroll
-                            for (int k = 0; k < 2; ++k) {
-                                uint32_t a[4];
-                                ldsm4(a, W + a_off + 16 * i * WLDX + 64 * h + 32 * k);
-                                mma16h(acc[i][0], a, bh[0][k][0], bh[0][k][1]);
-                                if (on1) mma16h(acc[i][1], a, bh[1][k][0], bh[1][k][1]);
-                            }
-                    }
-                } else
-                if constexpr (WT == T_Q2_0 && T75_DEV) {
-                    // Turing, Q2_0: one d per 64 values, so the stage's two halves share their weight scale - each row's dot
-                    // is d (dx_0 dot_0 + dx_1 dot_1): the activation scales per half, then d once
-                    uint32_t bq0[4], bq1[4];                      // the two halves' {n0 0-15, n0 16-31, n1 0-15, n1 16-31}
-                    ldsm4(bq0, sa + b_off);
-                    ldsm4(bq1, sa + b_off + 32);
-#pragma unroll
-                    for (int i = 0; i < 4; ++i) {
-                        uint32_t a0[4], a1[4];
-                        ldsm4(a0, W + a_off + 16 * i * WLD);
-                        ldsm4(a1, W + a_off + 16 * i * WLD + 32);
-                        const float wa = S[(64 * wf + 16 * i + g) * 4], wb = S[(64 * wf + 16 * i + 8 + g) * 4];
-#pragma unroll
-                        for (int n = 0; n < 2; ++n) {
-                            if (n == 1 && !on1) break;
-                            int d0[4], d1[4];
-                            mma32(d0, a0, bq0[2 * n], bq0[2 * n + 1]);
-                            mma32(d1, a1, bq1[2 * n], bq1[2 * n + 1]);
-#pragma unroll
-                            for (int q = 0; q < 4; ++q) {
-                                const float t = fmaf(dx[n][q & 1].y, dotf(d1[q]), dx[n][q & 1].x * dotf(d0[q]));
-                                acc[i][n][q] = fmaf(q < 2 ? wa : wb, t, acc[i][n][q]);
-                            }
-                        }
-                    }
-                } else
-#pragma unroll
-                for (int h = 0; h < 2; ++h) {                     // the stage's two 32-value halves
-                    uint32_t bq[4];                               // {n0 bytes 0-15, n0 16-31, n1 0-15, n1 16-31}
-                    ldsm4(bq, sa + b_off + 32 * h);
-#pragma unroll
-                    for (int i = 0; i < 4; ++i) {
-                        uint32_t a[4];                            // {rows g, g + 8} x {bytes 0-15, 16-31}
-                        ldsm4(a, W + a_off + 16 * i * WLD + 32 * h);
-                        const float2 swa = *(const float2*) (S + (64 * wf + 16 * i + g) * 4 + 2 * h);
-                        const float2 swb = *(const float2*) (S + (64 * wf + 16 * i + 8 + g) * 4 + 2 * h);
-                        const float wa0 = swa.x, wa1 = swa.y, wb0 = swb.x, wb1 = swb.y;
-#pragma unroll
-                        for (int n = 0; n < 2; ++n) {
-                            if (n == 1 && !on1) break;
-                            if constexpr (K16) {
-                                // a scale per 16 weights: the two halves' dots, each times its scale, then d_x
-                                int d0[4], d1[4];
-                                mma16(d0, a[0], a[1], bq[2 * n]);
-                                mma16(d1, a[2], a[3], bq[2 * n + 1]);
-#pragma unroll
-                                for (int q = 0; q < 4; ++q) {
-                                    const float v = fmaf(q < 2 ? wa1 : wb1, dotf(d1[q]), (q < 2 ? wa0 : wb0) * dotf(d0[q]));
-                                    acc[i][n][q] = fmaf(h ? dx[n][q & 1].y : dx[n][q & 1].x, v, acc[i][n][q]);
-                                }
-                            } else {
-                                int d[4];
-                                mma32(d, a, bq[2 * n], bq[2 * n + 1]);
-#pragma unroll
-                                for (int q = 0; q < 4; ++q) {
-                                    const float p = (q < 2 ? wa0 : wb0) * (h ? dx[n][q & 1].y : dx[n][q & 1].x);
-                                    acc[i][n][q] = fmaf(p, dotf(d[q]), acc[i][n][q]);
-                                    if constexpr (has_min(WT))   // w = s0 q + s1: + s1 d_x (sum of the codes), as native_w11_kernel
-                                        acc[i][n][q] = fmaf(q < 2 ? wa1 : wb1, h ? sx[n][q & 1].y : sx[n][q & 1].x, acc[i][n][q]);
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-            // the next stage's weights (into the other buffer, read after the next barrier).  (Decoding them before
-            // this stage's products instead was slower on the RTX 5070: a layer of 2048 / 3584 / 8192 tokens, IQ2_S
-            // 5.2 / 9.5 / 17.5 ms -> 6.0 / 10.2 / 18.3.)
-            if (s + 1 < NS) {
-                put(raw, (s + 1) & 1);
-                if (dec && s + 2 < NS) {
-                    if constexpr (TWO_PASS) {
-                        take(s + 2);
-                        if (s + 3 < NS) issue(s + 3);
-                    } else {
-                        if constexpr (SWT) load_sw(s + 2, raw); else
-                        if constexpr (KLEAN) kq_lean_load<WT>(unit(s + 2), sub(s + 2), uj, raw); else
-                        load_unit<WT>(unit(s + 2), sub(s + 2), raw);
-                    }
-                }
-            }
-        }
-#endif
-#if defined(__CUDA_ARCH__) && __CUDA_ARCH__ >= 800
-        constexpr bool COALESCED_EP = !GU && !(WW == 2 && !SWT && has_min(WT));
-#else
-        constexpr bool COALESCED_EP = false;
-#endif
-        if constexpr (COALESCED_EP) __syncthreads();
-        if (on0) {
-        if constexpr (GU) {
-            // SwiGLU of feature (WR / 2) fb + 32 wf + 8 i + g (lane g of m tile i: rows 64 wf + 16 i + g and + 8), tile
-            // rows nb0 + 8 n + 2 tig + c; H to int8 per row over the warp's 32 features (one 32-value half-block of the
-            // down product's K)
-            const int blk = WW * fb + wf;
-#pragma unroll
-            for (int n = 0; n < 2; ++n) {
-                if (n == 1 && !on1) break;
-#pragma unroll
-                for (int c = 0; c < 2; ++c) {
-                    float h[4], am = 0.0f;
-#pragma unroll
-                    for (int i = 0; i < 4; ++i) {
-                        float gt = acc[i][n][c], up = acc[i][n][2 + c];
-                        if constexpr (WT == T_NVFP4) { gt *= t_gate; up *= t_up; }   // (the expert's s_gate / s_up)
-                        const float hv = gt / (1.0f + __expf(-gt)) * up;
-                        h[i] = isfinite(hv) ? hv : 0.0f;
-                        am = fmaxf(am, fabsf(h[i]));
-                    }
-#pragma unroll
-                    for (int o = 4; o < 32; o <<= 1) am = fmaxf(am, __shfl_xor_sync(0xffffffffu, am, o));
-                    const float inv = (am > 0.0f && isfinite(am)) ? 127.0f / am : 0.0f;
-                    const int r = nb0 + 8 * n + 2 * tig + c;
-                    if constexpr (is_tq(WT)) {
-                        // (CUDA, STRATA_PF_FUSED_TQ=1, a Hadamard-folded down: set_down_rotation) H as FP32, n_ff values at the start of the row's
-                        // own down-output row in `dm` (n_embd floats a row; the down product rewrites it only after rot_quant_h_kernel has read
-                        // it): rotated and quantized there before the down product (the rotation needs the whole 128-feature block of the row)
-                        if (dm != nullptr) {
-                            if (r < nrows) {
-#pragma unroll
-                                for (int i = 0; i < 4; ++i) dm[(size_t) (row0 + r) * D_ROWS_N + (WR / 2) * fb + 32 * wf + 8 * i + g] = h[i];
-                            }
-                            continue;
-                        }
-                    }
-                    if constexpr (has_min(WT) || (kKqDownGeo && WT == T_IQ4_XS)) {   // (kKqDownGeo: UD-IQ4_XS's IQ4_XS gate/up feeds a Q4_K down, which has a minimum: the sums are written behind it too)
-                        // (K-quant gate/up, STRATA_PF_FUSED_KQ=1, CUDA) the down formats with a minimum (Q5_1) read the codes' sum
-                        // per 32 values from the H block's spare bytes 72-79, as quant_act_nat_kernel writes them for the
-                        // activations and HIP's native_w11_kernel for H: the same codes, summed over the warp's 32 features
-                        int code[4], cs = 0;
-#pragma unroll
-                        for (int i = 0; i < 4; ++i) { code[i] = __float2int_rn(h[i] * inv); cs += code[i]; }
-#pragma unroll
-                        for (int o = 4; o < 32; o <<= 1) cs += __shfl_xor_sync(0xffffffffu, cs, o);
-                        if (r < nrows) {
-                            uint8_t* o = out + (size_t) (row0 + r) * H_ROW_BYTES + (blk >> 1) * AB;
-                            const int hh = blk & 1;
-#pragma unroll
-                            for (int i = 0; i < 4; ++i) o[32 * hh + 8 * i + g] = (uint8_t) (int8_t) code[i];
-                            if (g == 0) {
-                                *(float*) (o + 64 + 4 * hh) = am / 127.0f;
-                                *(float*) (o + 72 + 4 * hh) = (float) cs;
-                            }
-                        }
-                    } else
-                    if (r < nrows) {
-                        uint8_t* o = out + (size_t) (row0 + r) * H_ROW_BYTES + (blk >> 1) * AB;
-                        const int hh = blk & 1;
-#pragma unroll
-                        for (int i = 0; i < 4; ++i) o[32 * hh + 8 * i + g] = (uint8_t) (int8_t) __float2int_rn(h[i] * inv);
-                        if (g == 0) *(float*) (o + 64 + 4 * hh) = am / 127.0f;
-                    }
-                }
-            }
-        } else if constexpr (COALESCED_EP) {
-#if defined(__CUDA_ARCH__) && __CUDA_ARCH__ >= 800
-            static_assert((size_t) (NT / 32) * kDownEpBytes <= (size_t) 2 * WT_BYTES,
-                          "down epilogue warp staging must fit inside wt double-buffer");
-            const float scale = (WT == T_NVFP4) ? t_down : 1.0f;
-            down_epilogue_coalesced<WW, 2, WT == T_NVFP4, DM16>(smem, dm, acc, row0, nrows, rbase, scale);
-#endif
-        } else {
-#pragma unroll
-            for (int i = 0; i < 4; ++i)
-#pragma unroll
-                for (int n = 0; n < 2; ++n) {
-                    if (n == 1 && !on1) break;
-#pragma unroll
-                    for (int q = 0; q < 4; ++q) {
-                        const int r = nb0 + 8 * n + 2 * tig + (q & 1);
-                        if (r < nrows) {
-                            float v = acc[i][n][q];
-                            if constexpr (WT == T_NVFP4) v *= t_down;   // (the expert's s_down)
-                            if constexpr (DM16) {
-                                const __half hv = __float2half_rn(v);
-                                reinterpret_cast<uint16_t*>(dm)[(size_t) (row0 + r) * kMoeEmbd + rbase + 64 * wf + 16 * i + 8 * (q >> 1) + g] =
-                                    *reinterpret_cast<const uint16_t*>(&hv);
-                            } else {
-                                dm[(size_t) (row0 + r) * kMoeEmbd + rbase + 64 * wf + 16 * i + 8 * (q >> 1) + g] = v;
-                            }
-                        }
-                    }
-                }
-        }
-        }
-        if constexpr (COALESCED_EP) __syncthreads();
-    }
-#endif
+    [[maybe_unused]] constexpr bool DM16 = false;
+#include "moe_fused_iq_body.inc"
 }
+
+#if !defined(__HIPCC__)
+template <int WT, int WW>
+__global__ void __launch_bounds__(THREADS, 1)
+native_kernel_dm16(const Batch b, const NativeGeom geo, const Tables tb, const uint8_t* __restrict__ act,
+                   const int32_t* __restrict__ src, uint8_t* __restrict__ out, float* __restrict__ dm) {
+    [[maybe_unused]] constexpr bool GU = false;
+    [[maybe_unused]] constexpr int NT = THREADS;
+    [[maybe_unused]] constexpr bool F16 = false;
+    [[maybe_unused]] constexpr bool DM16 = true;
+#include "moe_fused_iq_body.inc"
+}
+#endif
 
 #if !defined(__HIPCC__)
 // STRATA_PF_FUSED_WS=1 (sm_80+, opt-in; the F16 products of native_kernel's F16 path, so the same rounding as
@@ -3426,9 +2692,7 @@ struct DevInfo {
     int occ_tq_gu = 1, occ_tq_d = 1;   // their blocks per multiprocessor (their own)
     bool nvfp4 = false; // the NVFP4 kernels (gate/up and down) are set up on this sm_80+ card (whether a layer takes them: native_supported)
     int occ_nvfp4_gu = 1, occ_nvfp4_d = 1;   // their blocks per multiprocessor (their own)
-    bool iq1m = false;  // sm_80+: IQ1_M gate/up fused kernels are set up
-    int occ_iq1m = 1;
-    bool dm16_q51 = false, dm16_q80 = false, dm16_q5k = false, dm16_q6k = false, dm16_q4k = false;
+    bool dm16_q5k = false, dm16_q6k = false, dm16_q4k = false;
 #endif
 };
 std::mutex g_mu;
@@ -3489,28 +2753,48 @@ int tq_env() {
     return v;
 }
 [[maybe_unused]] bool kq_on();   // STRATA_PF_FUSED_KQ (below): the HIP builds' reading of the switch (the CUDA builds decide in dev_info with fused_tile::kq_takes)
-template <int T, bool GU, int WW, int NT = THREADS, bool F16 = false, bool DM16 = false> bool setup_ww(int& occ) {
+template <int T, bool GU, int WW, int NT = THREADS, bool F16 = false> bool setup_ww(int& occ) {
     cudaFuncAttributes fa{};
-    if (cudaFuncGetAttributes(&fa, native_kernel<T, GU, WW, NT, F16, DM16>) != cudaSuccess || fa.ptxVersion < 75) return false;
+    if (cudaFuncGetAttributes(&fa, native_kernel<T, GU, WW, NT, F16>) != cudaSuccess || fa.ptxVersion < 75) return false;
     const size_t sm = smem_bytes(T, WW, host_astages(), NT, F16, GU);
     {   // the block's shared memory on the card as the code sees it (STRATA_EMULATE_CC=75 on a bigger card: 64 KB, so the Turing set-up does not accept what a real Turing card refuses)
         int dev = 0, optin = 0;
         cudaGetDevice(&dev);
         if (cudaDeviceGetAttribute(&optin, cudaDevAttrMaxSharedMemoryPerBlockOptin, dev) == cudaSuccess && sm > (size_t) strata::smem_optin_of(optin)) return false;
     }
-    if (cudaFuncSetAttribute(native_kernel<T, GU, WW, NT, F16, DM16>, cudaFuncAttributeMaxDynamicSharedMemorySize, (int) sm) != cudaSuccess)
+    if (cudaFuncSetAttribute(native_kernel<T, GU, WW, NT, F16>, cudaFuncAttributeMaxDynamicSharedMemorySize, (int) sm) != cudaSuccess)
         return false;
     int o = 0;
-    if (cudaOccupancyMaxActiveBlocksPerMultiprocessor(&o, native_kernel<T, GU, WW, NT, F16, DM16>, NT, sm) != cudaSuccess || o < 1)
+    if (cudaOccupancyMaxActiveBlocksPerMultiprocessor(&o, native_kernel<T, GU, WW, NT, F16>, NT, sm) != cudaSuccess || o < 1)
         return false;
     occ = std::min(occ, o);
     return true;
 }
 template <int T, bool GU> bool setup_one(int& occ) { return setup_ww<T, GU, 4>(occ) && setup_ww<T, GU, 2>(occ); }
-template <int T> bool setup_dm16() {
-    int o = 1 << 20;
-    return setup_ww<T, false, 4, THREADS, false, true>(o) && setup_ww<T, false, 2, THREADS, false, true>(o);
+#if !defined(__HIPCC__)
+template <int T, int WW> bool setup_dm16_ww() {
+    cudaFuncAttributes fa{};
+    if (cudaFuncGetAttributes(&fa, native_kernel_dm16<T, WW>) != cudaSuccess || fa.ptxVersion < 75) {
+        (void) cudaGetLastError();
+        return false;
+    }
+    const size_t sm = smem_bytes(T, WW, host_astages(), THREADS, false, false);
+    int dev = 0, optin = 0;
+    if (cudaGetDevice(&dev) != cudaSuccess) { (void) cudaGetLastError(); return false; }
+    if (cudaDeviceGetAttribute(&optin, cudaDevAttrMaxSharedMemoryPerBlockOptin, dev) == cudaSuccess && sm > (size_t) strata::smem_optin_of(optin)) return false;
+    if (cudaFuncSetAttribute(native_kernel_dm16<T, WW>, cudaFuncAttributeMaxDynamicSharedMemorySize, (int) sm) != cudaSuccess) {
+        (void) cudaGetLastError();
+        return false;
+    }
+    int o = 0;
+    const bool ok = cudaOccupancyMaxActiveBlocksPerMultiprocessor(&o, native_kernel_dm16<T, WW>, THREADS, sm) == cudaSuccess && o >= 1;
+    if (!ok) (void) cudaGetLastError();
+    return ok;
 }
+template <int T> bool setup_dm16() { return setup_dm16_ww<T, 4>() && setup_dm16_ww<T, 2>(); }
+#else
+template <int T> bool setup_dm16() { return false; }
+#endif
 // Turing: one i-quant instance pair.  The 128-row (WW 2) instance must fit and be set up; the 64-row one (WW 4: 256 weight rows, about 6 KB more shared memory) only if it fits 64 KB too.
 // A format not in kT75Formats is left out.  A failed WW 2 set-up leaves occ as it was.
 template <int T, bool GU> void t75_setup(DevInfo& d, int& occ) {
@@ -3742,10 +3026,9 @@ const DevInfo& dev_info() {
     if (int o4 = 1 << 20; d.ok && kq_want && setup_one<T_Q4_K, true>(o4) && setup_one<T_Q5_K, true>(o4) && setup_one<T_Q5_1, false>(o4)) {
         d.kq = true;
         d.occ_kq = o4;
-        d.dm16_q51 = setup_dm16<T_Q5_1>();
         // (A2) the Q8_0 down behind a K-quant gate/up: int8 codes and one scale per 32 values, no minimum (load_unit / convert<T_Q8_0>);
         // its own occupancy, and a failed setup leaves those layers on MMQ
-        if (int o5 = 1 << 20; setup_one<T_Q8_0, false>(o5)) { d.kq8 = true; d.occ_kq8 = o5; d.dm16_q80 = setup_dm16<T_Q8_0>(); }
+        if (int o5 = 1 << 20; setup_one<T_Q8_0, false>(o5)) { d.kq8 = true; d.occ_kq8 = o5; }
         // the Q5_K / Q6_K downs (kKqDownGeo: n_ff a whole number of 256-value super-blocks): the same instances the Qwen3.6 copy sets up for its UD-Q4_K_XL (kqdown_info); their own occupancies.
         // STRATA_PF_FUSED_KQD=0 leaves them off (those layers stay on the int8 dp4a kernels), =1 sets them up, unset = the per-card default above.
         if constexpr (kKqDownGeo) {
@@ -3794,7 +3077,6 @@ const DevInfo& dev_info() {
         d.occ_nvfp4_gu = og;
         d.occ_nvfp4_d = od;
     }
-    if (int o1m = 1 << 20; d.ok && setup_one<T_IQ1_M, true>(o1m)) { d.iq1m = true; d.occ_iq1m = o1m; }
     if (d.ok && nt256_requested()) {
         int o2 = 1 << 20;
         const bool ok2 = setup_nt<T_IQ2_XXS, true>(o2) && setup_nt<T_IQ2_XS, true>(o2) && setup_nt<T_IQ2_S, true>(o2) &&
@@ -3871,7 +3153,6 @@ bool q6k_hip_requested();    // (STRATA_PF_FUSED_Q6K on HIP: below)
 bool gu_covered(int t) {
     return t == T_IQ2_XXS || t == T_IQ2_XS || t == T_IQ2_S || t == T_IQ3_XXS || t == T_IQ3_S || t == T_IQ4_XS
 #if !defined(__HIPCC__)
-           || (t == T_IQ1_M && dev_info().iq1m && dev_info().occ_nt <= 0 && !dev_info().ws)
            || (t == T_Q2_0 && (dev_info().t75 || dev_info().q2n))   // Q2_0 gate/up: the Turing opt-in, or STRATA_PF_FUSED_Q2N=1 on sm_80+
            || ((t == T_Q4_K || t == T_Q5_K) && dev_info().kq)       // STRATA_PF_FUSED_KQ=1 and its kernels set up
            || (t == T_Q8_0 && dev_info().q8gu)                      // STRATA_PF_FUSED_Q8GU=1 and its kernels set up
@@ -4064,18 +3345,17 @@ int host_astages() { return ASTAGES; }   // (#2145 defines it for CUDA above; HI
 template <int T, bool GU>
 void launch(int ww, unsigned grid, const Batch& b, const NativeGeom& g, const Tables& tb, const void* act,
             const int32_t* src, void* out, float* dm, cudaStream_t s, bool dm16 = false) {
+    (void) dm16;
     const uint8_t* a = (const uint8_t*) act;
     uint8_t* o = (uint8_t*) out;
 #if !defined(__HIPCC__)
-    if constexpr (!GU) {
+    if constexpr (!GU && (T == T_Q4_K || T == T_Q5_K || T == T_Q6_K)) {
         if (dm16) {
-            if (ww == 4) native_kernel<T, GU, 4, THREADS, false, true><<<grid, THREADS, smem_bytes(T, 4, host_astages(), THREADS, false, GU), s>>>(b, g, tb, a, src, o, dm);
-            else native_kernel<T, GU, 2, THREADS, false, true><<<grid, THREADS, smem_bytes(T, 2, host_astages(), THREADS, false, GU), s>>>(b, g, tb, a, src, o, dm);
+            if (ww == 4) native_kernel_dm16<T, 4><<<grid, THREADS, smem_bytes(T, 4, host_astages(), THREADS, false, GU), s>>>(b, g, tb, a, src, o, dm);
+            else native_kernel_dm16<T, 2><<<grid, THREADS, smem_bytes(T, 2, host_astages(), THREADS, false, GU), s>>>(b, g, tb, a, src, o, dm);
             return;
         }
     }
-#else
-    (void) dm16;
 #endif
     if (ww == 4) native_kernel<T, GU, 4><<<grid, THREADS, smem_bytes(T, 4, host_astages(), THREADS, false, GU), s>>>(b, g, tb, a, src, o, dm);
     else native_kernel<T, GU, 2><<<grid, THREADS, smem_bytes(T, 2, host_astages(), THREADS, false, GU), s>>>(b, g, tb, a, src, o, dm);
@@ -4833,14 +4113,10 @@ void experts_native(const Batch& b, const NativeGeom& g, int n_expert, int64_t n
         }
         if (g.d_type == T_Q8_0) {   // (A2) its own occupancy
             const unsigned k8 = (unsigned) std::min<int64_t>(tiles * (D_ROWS_N / weight_rows(ww)), (int64_t) d.sms * d.occ_kq8);
-            const bool d16 = g_dm16_want && d.dm16_q80;
-            launch<T_Q8_0, false>(ww, k8, b, g, tb, ha, src, nullptr, dm, s, d16);
-            if (d16) g_dm16_used = true;
+            launch<T_Q8_0, false>(ww, k8, b, g, tb, ha, src, nullptr, dm, s);
             dbg_sync(s, "down", b, g.gu_type, g.d_type, n, n_expert, ww, k8);
         } else {
-            const bool d16 = g_dm16_want && d.dm16_q51;
-            launch<T_Q5_1, false>(ww, k_d, b, g, tb, ha, src, nullptr, dm, s, d16);
-            if (d16) g_dm16_used = true;
+            launch<T_Q5_1, false>(ww, k_d, b, g, tb, ha, src, nullptr, dm, s);
             dbg_sync(s, "down", b, g.gu_type, g.d_type, n, n_expert, ww, k_d);
         }
         ck(cudaGetLastError(), "experts_native");
@@ -4855,10 +4131,6 @@ void experts_native(const Batch& b, const NativeGeom& g, int n_expert, int64_t n
         case T_IQ3_S: launch<T_IQ3_S, true>(ww, g_gu, b, g, tb, xa, src, ha, nullptr, s); break;
         case T_Q2_0: launch<T_Q2_0, true>(ww, g_gu, b, g, tb, xa, src, ha, nullptr, s); break;
 #if !defined(__HIPCC__)   // (STRATA_PF_FUSED_Q8GU=1, gu_covered checked d.q8gu above; a HIP build returns above and has no such instance)
-        case T_IQ1_M:
-            launch<T_IQ1_M, true>(ww, (unsigned) std::min<int64_t>(tiles * (GU_ROWS_N / weight_rows(ww)), (int64_t) d.sms * d.occ_iq1m), b, g, tb,
-                                  xa, src, ha, nullptr, s);
-            break;
         case T_Q8_0:
             launch<T_Q8_0, true>(ww, (unsigned) std::min<int64_t>(tiles * (GU_ROWS_N / weight_rows(ww)), (int64_t) d.sms * d.occ_q8gu), b, g, tb,
                                  xa, src, ha, nullptr, s);
@@ -4901,19 +4173,7 @@ void experts_native(const Batch& b, const NativeGeom& g, int n_expert, int64_t n
         launch<T_Q5_0, false>(ww, g_q, b, g, tb, ha, src, nullptr, dm, s);
     } else if (g.d_type == T_Q8_0) {   // STRATA_PF_FUSED_Q8D=1 (d_covered_on checked d.q8d above); A2's instances and occupancy
         const unsigned g8 = (unsigned) std::min<int64_t>(tiles * (D_ROWS_N / weight_rows(ww)), (int64_t) d.sms * d.occ_kq8);
-        const bool d16 = g_dm16_want && d.dm16_q80;
-        launch<T_Q8_0, false>(ww, g8, b, g, tb, ha, src, nullptr, dm, s, d16);
-        if (d16) g_dm16_used = true;
-    } else if (kKqDownGeo && g.d_type == T_Q4_K) {   // UD-IQ4_XS: an IQ4_XS gate/up (whose epilogue wrote the code sums) with a Q4_K down (kqd_pair checked d.kqd4 above)
-        const unsigned g4 = (unsigned) std::min<int64_t>(tiles * (D_ROWS_N / weight_rows(ww)), (int64_t) d.sms * d.occ_kqd4);
-        const bool d16 = g_dm16_want && d.dm16_q4k;
-        launch<T_Q4_K, false>(ww, g4, b, g, tb, ha, src, nullptr, dm, s, d16);
-        if (d16) g_dm16_used = true;
-    } else if (kKqDownGeo && g.d_type == T_Q6_K) {   // a Q6_K gate/up (UD-Q6_K_XL) with a Q6_K down (kqd_pair checked d.kqd above): the K-quant set's Q6_K down instance and occupancy
-        const unsigned g6 = (unsigned) std::min<int64_t>(tiles * (D_ROWS_N / weight_rows(ww)), (int64_t) d.sms * d.occ_kqd6);
-        const bool d16 = g_dm16_want && d.dm16_q6k;
-        launch<T_Q6_K, false>(ww, g6, b, g, tb, ha, src, nullptr, dm, s, d16);
-        if (d16) g_dm16_used = true;
+        launch<T_Q8_0, false>(ww, g8, b, g, tb, ha, src, nullptr, dm, s);
     } else if (g.d_type == T_TQK7 || g.d_type == T_TQ2_T) {   // STRATA_PF_FUSED_TQ=1 (d_covered_on checked d.tq above); their own occupancy
         if (g_rot_on) {   // a folded down (set_down_rotation): the FP32 H rows of this call's experts (in dm), rotated and quantized into ha
             const int64_t nw = n * (D_ROWS_K / 128);
@@ -4922,16 +4182,39 @@ void experts_native(const Batch& b, const NativeGeom& g, int n_expert, int64_t n
         const unsigned gt = (unsigned) std::min<int64_t>(tiles * (D_ROWS_N / weight_rows(ww)), (int64_t) d.sms * d.occ_tq_d);
         if (g.d_type == T_TQK7) launch<T_TQK7, false>(ww, gt, b, g, tb, ha, src, nullptr, dm, s);
         else launch<T_TQ2_T, false>(ww, gt, b, g, tb, ha, src, nullptr, dm, s);
-    } else if constexpr (D_ROWS_K % 256 == 0) {
-        if (g.d_type == T_IQ4_XS) {
-            const unsigned gi = (unsigned) std::min<int64_t>(tiles * (D_ROWS_N / weight_rows(ww)), (int64_t) d.sms * d.occ_iq4xs_d);
-            launch<T_IQ4_XS, false>(ww, gi, b, g, tb, ha, src, nullptr, dm, s);
-        } else {
-            launch<T_IQ4_NL, false>(ww, g_d, b, g, tb, ha, src, nullptr, dm, s);
+    } else {
+        bool kq_done = false;
+        if constexpr (kKqDownGeo) {
+            if (g.d_type == T_Q4_K) {   // UD-IQ4_XS: an IQ4_XS gate/up (whose epilogue wrote the code sums) with a Q4_K down (kqd_pair checked d.kqd4 above)
+                const unsigned g4 = (unsigned) std::min<int64_t>(tiles * (D_ROWS_N / weight_rows(ww)), (int64_t) d.sms * d.occ_kqd4);
+                const bool d16 = g_dm16_want && d.dm16_q4k;
+                launch<T_Q4_K, false>(ww, g4, b, g, tb, ha, src, nullptr, dm, s, d16);
+                if (d16) g_dm16_used = true;
+                kq_done = true;
+            } else if (g.d_type == T_Q6_K) {   // a Q6_K gate/up (UD-Q6_K_XL) with a Q6_K down (kqd_pair checked d.kqd above): the K-quant set's Q6_K down instance and occupancy
+                const unsigned g6 = (unsigned) std::min<int64_t>(tiles * (D_ROWS_N / weight_rows(ww)), (int64_t) d.sms * d.occ_kqd6);
+                const bool d16 = g_dm16_want && d.dm16_q6k;
+                launch<T_Q6_K, false>(ww, g6, b, g, tb, ha, src, nullptr, dm, s, d16);
+                if (d16) g_dm16_used = true;
+                kq_done = true;
+            }
+        }
+        if (!kq_done) {
+            if constexpr (D_ROWS_K % 256 == 0) {
+                if (g.d_type == T_IQ4_XS) {
+                    const unsigned gi = (unsigned) std::min<int64_t>(tiles * (D_ROWS_N / weight_rows(ww)), (int64_t) d.sms * d.occ_iq4xs_d);
+                    launch<T_IQ4_XS, false>(ww, gi, b, g, tb, ha, src, nullptr, dm, s);
+                } else {
+                    launch<T_IQ4_NL, false>(ww, g_d, b, g, tb, ha, src, nullptr, dm, s);
+                }
+            } else {
+                launch<T_IQ4_NL, false>(ww, g_d, b, g, tb, ha, src, nullptr, dm, s);
+            }
         }
     }
-#endif
+#else
     else launch<T_IQ4_NL, false>(ww, g_d, b, g, tb, ha, src, nullptr, dm, s);
+#endif
     dbg_sync(s, "gate/up + down", b, g.gu_type, g.d_type, n, n_expert, ww, g_d);
     ck(cudaGetLastError(), "experts_native");
 }
@@ -4940,12 +4223,13 @@ bool native_wide() { const DevInfo& d = dev_info(); return d.occ_nt > 0 || d.ws;
 
 void experts_native(const WideBatch& b, const NativeGeom& g, int n_expert, int64_t n, const void* scratch, const void* xa,
                     const int32_t* src, void* ha, float* dm, void* stream) {
+    g_dm16_used = false;
     if (b.e1 <= b.e0 || n <= 0) return;
     const DevInfo& d = dev_info();
 #if !defined(__HIPCC__)
     // (no Q5_0 / K-quant / Q5_1 form of the NT = 256 kernels: native_supported keeps those layers off this path)
     const bool q50 = g.d_type == T_Q5_0 || g.gu_type == T_Q4_K || g.gu_type == T_Q5_K || g.d_type == T_Q5_1 || g.d_type == T_Q8_0 ||
-                     g.gu_type == T_IQ1_M || is_tq(g.gu_type) || is_tq(g.d_type) || g.gu_type == T_NVFP4;
+                     is_tq(g.gu_type) || is_tq(g.d_type) || g.gu_type == T_NVFP4;
 #else
     constexpr bool q50 = false;
 #endif
