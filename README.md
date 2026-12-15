@@ -11,8 +11,8 @@
 >   - **Laptop:** Windows 11 x64 · Intel Core Ultra 7 258V / Arc 140V iGPU (`lnl`, 32 GB Unified RAM) · Intel oneAPI `icx` + driver `32.0.101.9175` (70% Shared GPU Memory Override).
 >   - Other architectures (Turing `sm_75`, Ada/Blackwell, AVX-512, Linux, macOS Metal, AMD HIP) carry community PRs but are not fully tested by me.
 > - **Branches:**
->   - `bleeding-edge` *(default)* — synced to upstream engine **`0.1.78`** (app `v0.2.29`, `3c18849d1`) with active fork patches on top.
->   - `main` — clean mirror of `Niko1221/Strata@main` (engine `0.1.78`, `7db50583b`, fast-forwarded on every sync, no fork commits).
+>   - `bleeding-edge` *(default)* — synced to upstream engine **`0.1.80`** (app `v0.2.31`+, `a88dd1868`) with active fork patches on top (`176f59e3b`).
+>   - `main` — clean mirror of `Niko1221/Strata@main` (`a88dd1868`, fast-forwarded on every sync, no fork commits).
 >   - `backup/bleeding-edge-pre0176` — historical engine `0.1.75` snapshot.
 > - **Documentation:**
 >   - [**docs/DANGEROUS_STRATA_PATCHES.md**](docs/DANGEROUS_STRATA_PATCHES.md) — full external PR ledger (mainline-merged vs still open), sync timeline, and credits.
@@ -21,9 +21,22 @@
 
 ---
 
-## Latest Results (2026-12-10, engine `0.1.78` / app `v0.2.29` `bleeding-edge`)
+## Latest Results (2026-12-15, engine `0.1.80` / app `v0.2.31+` `bleeding-edge`)
 
-### Newest build (`be1210c`, 2026-12-10 night): live configs switched
+### `be1215bf` (`bleeding-edge` `176f59e3b`, 2026-12-15): `#9141` merged + `STRATA_HC_BF16TC` + `#8517` SWAR + `#9141` Tier-1 opt-ins
+Synced `upstream/main` (`a88dd1868`, including `#9141`, `#9318` incorporated, `#8806`, `#8859`, `#9728`), restored `STRATA_HC_BF16TC=1` ([PR #9876](https://github.com/Niko1221/Strata/pull/9876)), `#8517` `iq3_swar_neg` ([PR #9875](https://github.com/Niko1221/Strata/pull/9875)), and `STRATA_CPU_GOVERNOR`, and enabled `#9141`'s `sm_86` Tier-1 opt-ins (`STRATA_NATIVE_DENSE_ARENA=1`, `STRATA_EVICT_VRAM_PAGE_CACHE=1`, `STRATA_IQ3_SH9=1`, `STRATA_ROUTER_FUSED=1`, `STRATA_HC_Q8_UP_FAST=2`, `STRATA_DF2_OVERLAP_CTX=1`, `STRATA_KV_STREAM_FAST=1`, `STRATA_SUFFIX_V3=1`) on all live PC configs. ABBA vs prior live `prs1213b` (`ed603c049`, 250 W RTX 3090):
+
+| Profile | Decode (`tg`) | Code-Edit | 32K Cold Prefill | Peak VRAM |
+| :--- | :---: | :---: | :---: | :---: |
+| **Qwen4 Turbo (`:8085`, 256K)** | `343.1` → **`344.3 tok/s`** | `1,002` → **`1,007 tok/s`** | `4,699` → **`4,743 tok/s`** | `22,072` → **`21,497 MiB` (-575 MiB)** |
+| **Qwen4 Full (`:8085`, 256K)** | `221.7` → **`210.5 tok/s`** | `826` → **`907 tok/s` (+9.7%)** | `2,975` → `2,953 tok/s` | `23,656` → **`23,080 MiB` (-576 MiB)** |
+| **Qwen4 Gaming-loop (`:8084`, 64K)** | `194.6` → **`194.0 tok/s`** | `760` → **`822 tok/s` (+8.1%)** | `2,980` → `2,978 tok/s` | `15,889` → `15,920 MiB` |
+
+- **Opt-in sweep notes:** `STRATA_GR_DOWN_NOSPILL=1` regressed `-1.5%` on Turbo (kept off); `STRATA_PCIE_FAST_LINK=1` was neutral on Gaming-loop (`177.6` vs `177.9`); `#8945` (`STRATA_IQ_SUB64`) retested on top of `#9141` (`STRATA_IQ3_SH9=1`) and was `-1.0%` on Turbo / `-0.2%` on Max (dropped).
+
+---
+
+### Earlier `be1210c` (`2026-12-10`, engine `0.1.78` / app `v0.2.29`)
 `bleeding-edge` `0799a7dfd` = upstream `7db50583b` + upstream PRs `#8945` / `#8916` / `#8738` + the bit-plane LM head fix for `#9151` (ported from `#9141`) + Arc ports. Same `Run-BaselineAB.py` probes as below, run as live → new → new → live per profile on an idle PC; numbers are the mean of the two runs per arm:
 
 | Profile | Change | Decode (`tg`) | Code-Edit | Cold Prefill | Peak VRAM | Checks |
