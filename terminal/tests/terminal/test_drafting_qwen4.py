@@ -376,20 +376,14 @@ class Qwen4MetalDflash2Tests(unittest.TestCase):
                 mock.patch.object(qwen4_family, "card_vram_gib", return_value=24.0),
                 mock.patch.object(server, "drafting_vram_mib", return_value=24576.0),
             ):
-                argv_s = qwen4_kind.strata_engine_args(cfg_strata, str(q4_exe), announce=False)
                 argv_g = server.engine_args(cfg_gguf, str(gguf_exe), announce=False)
-                argv_s_off = qwen4_kind.strata_engine_args({**cfg_strata, "mtp": False}, str(q4_exe), announce=False)
                 argv_g_off = server.engine_args({**cfg_gguf, "mtp": False}, str(gguf_exe), announce=False)
 
-            # qwen4_mtp_mode="off" disables MTP, not an explicit drafting="dflash2"
-            self.assertEqual(argv_s[argv_s.index("--draft") + 1], "dflash2")
-            self.assertEqual(argv_s[argv_s.index("--draft-model") + 1], str(pack_df2))
-            self.assertNotIn("--mtp", argv_s)
+            # qwen4_mtp_mode="off" disables MTP, not an explicit drafting="dflash2" (strata-q4-lite serve route removed upstream in v0.2.34; GGUF route only)
             self.assertEqual(argv_g[argv_g.index("--draft") + 1], "dflash2")
             self.assertEqual(argv_g[argv_g.index("--draft-model") + 1], str(pack_df2))
             self.assertNotIn("--mtp", argv_g)
             # Master "mtp": False still disables all drafting on both engines
-            self.assertNotIn("--draft", argv_s_off)
             self.assertNotIn("--draft", argv_g_off)
 
 
