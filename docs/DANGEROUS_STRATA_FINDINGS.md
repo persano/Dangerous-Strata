@@ -651,6 +651,24 @@ All five production launchers (Turbo, Gaming, Gaming-Loop, Full, Flash-Next) pas
   - `qwen4_turbo` (Loop OFF): `3/10` (`23/30`, `266.4` avg, 4× 8K cap).
   - `qwen4_gaming_loop` (Loop ON): `3/10` (`17/24`, `155.9` avg, 4× 8K cap).
 
+### 14h. Upstream v0.2.34 sync, RTX30 Q4 flag, new quants, opencode token bench (2026-12-18)
+
+I merged upstream v0.2.34 (`eb6613fa6`) into bleeding-edge and kept the default-on sm_86 IL tables over upstream's opt-in
+`STRATA_RTX30_Q4`. ABBA on the four shipped configs, live build against the merge build (decode tok/s, median of two
+runs each): Turbo 348.1 -> 351.1, Max 210.4 -> 213.5, Gaming 193.0 -> 194.3, Gaming-Loop 193.7 -> 194.6. No regression.
+
+`STRATA_RTX30_Q4=1` on the merge build: decode +0.3% (Turbo) and +1.4% (Gaming), but the copy-heavy edit probe drops from
+about 1000 to 455 tok/s (Turbo) and 825 to 418 (Gaming). I did not adopt it.
+
+New quants against UD-IQ3_XXS (same engine, flags and n-gram table): the K-quants decode 6 to 8% slower (ISTA Q3_K 319 vs
+339, Fable-5 Q3_K_M 324 vs 353 tok/s on Turbo) and Fable-5 cold prefill is 45% slower. QUASAR IQ3_XXS and Ora 3.5bpw cannot
+be packed: `iq_pack` refuses layers whose gate and up experts differ in type.
+
+Opencode token bench (8 small fix/feature tasks through the real agent, isolated config, `scripts/Run-OpencodeBench.py`):
+UD-IQ3_XXS at effort low and high both pass 8/8 at about the same cost (7.7k and 8.7k generated tokens, 56 and 45 steps).
+Fable-5 Q3_K_M writes about 47% fewer tokens on 7 of 8 tasks but hit one runaway tool loop (380 to 440 steps) in each run,
+and its wall time per task is higher. UD stays live.
+
 ## Final quality check (shipped configs, 16-task eval, greedy)
 
 | Profile | Tool | Reasoning | Total | Avg decode | 4.5K needle prefill | Turn-2 tool TTFT |
