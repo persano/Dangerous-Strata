@@ -1256,11 +1256,11 @@ class Host:
         except (ValueError, IndexError, TypeError):
             return False
         end = time.monotonic() + wait
-        # Windows answers a connect to a port nobody listens on only after its SYN retries (about 2 s), so a 1 s timeout would read every free port as "held"
-        connect_timeout = 3.0 if WINDOWS else 1.0
         while True:
             try:
-                with socket.create_connection((host, port), timeout=connect_timeout):
+                # Windows answers a connect to a closed loopback port only after about 2 s (it sends the SYN again first), so a 1 s wait would
+                # call a free port "held" for ever; 3 s is past that and still short of STOP_SETTLE.
+                with socket.create_connection((host, port), timeout=3.0 if WINDOWS else 1.0):
                     pass
             except TimeoutError:                             # something holds the port but does not answer (a full backlog): it is not let go
                 pass
