@@ -669,6 +669,19 @@ UD-IQ3_XXS at effort low and high both pass 8/8 at about the same cost (7.7k and
 Fable-5 Q3_K_M writes about 47% fewer tokens on 7 of 8 tasks but hit one runaway tool loop (380 to 440 steps) in each run,
 and its wall time per task is higher. UD stays live.
 
+### 14i. `--lora` restored and extended, Fable-5 adapter on UD (2026-12-18)
+
+My 12-15 merge of upstream into bleeding-edge replaced `generate.cpp` and dropped the LoRA hooks in `core/layer.cpp`,
+`core/mtp.cpp`, `core/verify.cpp` and `prefill/prefill.cpp`, so later builds either rejected `--lora` or accepted it and
+applied nothing. I restored them (`43addad39`) and added GDN `attn_qkv` / `attn_gate` and the shared expert's gate, up and
+down as targets; `tools/peft_lora_to_gguf.py` maps them and reorders the GDN value heads to the GGUF's tiled order.
+Without `--lora`, decode matches the previous build (ABBA, four profiles, within noise).
+
+Fable-5 adapter (rank 32) on UD-IQ3_XXS, one run each: opencode bench 8/8 for plain UD (45 steps), full adapter (low: one
+658-step runaway on `dates`, 705 steps total; high: 51 steps) and partial q/k/v/o (43 steps). The 16-task eval is 15/16 for
+both UD and UD + full adapter, with different misses; decode averages 208 against 263 tok/s with the adapter. No gain, so
+UD stays live without it. The value-head reorder is not checked numerically against the Hugging Face checkpoint.
+
 ## Final quality check (shipped configs, 16-task eval, greedy)
 
 | Profile | Tool | Reasoning | Total | Avg decode | 4.5K needle prefill | Turn-2 tool TTFT |
