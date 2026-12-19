@@ -682,6 +682,12 @@ Fable-5 adapter (rank 32) on UD-IQ3_XXS, one run each: opencode bench 8/8 for pl
 both UD and UD + full adapter, with different misses; decode averages 208 against 263 tok/s with the adapter. No gain, so
 UD stays live without it. The value-head reorder is not checked numerically against the Hugging Face checkpoint.
 
+Cost of the adapter on decode (UD, 3 timed runs each, tok/s): none 252-256, attention q/k/v/o (40 projections) 256-258,
+GDN qkv/z (90) 243-247, shared expert (120) 235-238, all 250 projections 204-207 (-19%). That is about 2 us per adapted
+projection, which I read as the launch cost of two small kernels at n = 1 (not profiled); attention-only is free. A fused
+A-then-B launch per projection would be the fix, and I did not write it because the adapter gave no quality gain.
+Upstream already has open LoRA PRs (#3267, #9065, #9310, #10241), so I am sharing these findings as comments, not a PR.
+
 ## Final quality check (shipped configs, 16-task eval, greedy)
 
 | Profile | Tool | Reasoning | Total | Avg decode | 4.5K needle prefill | Turn-2 tool TTFT |
