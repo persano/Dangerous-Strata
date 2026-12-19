@@ -66,7 +66,12 @@ enum class LoraTarget : int64_t {
     kAttnQ = 3,      ///< blk.<l>.attn_q.weight (QSA: n_embd -> n_head * 2 * head_dim, the q|gate rows), on the mixer's output
     kAttnK = 4,      ///< blk.<l>.attn_k.weight (QSA: n_embd -> n_head_kv * head_dim)
     kAttnV = 5,      ///< blk.<l>.attn_v.weight (QSA: n_embd -> n_head_kv * head_dim)
-    kCount = 6,
+    kGdnQkv = 6,     ///< blk.<l>.attn_qkv.weight (GDN: n_embd -> the q|k|v rows, V block in the GGUF's tiled head order)
+    kGdnZ = 7,       ///< blk.<l>.attn_gate.weight (GDN: n_embd -> ssm_value_dim, the z gate)
+    kShGate = 8,     ///< blk.<l>.ffn_gate_shexp.weight (the shared expert: n_embd -> n_ff_shexp)
+    kShUp = 9,       ///< blk.<l>.ffn_up_shexp.weight
+    kShDown = 10,    ///< blk.<l>.ffn_down_shexp.weight (n_ff_shexp -> n_embd)
+    kCount = 11,
 };
 
 struct Lora {

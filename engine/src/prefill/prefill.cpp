@@ -85,6 +85,7 @@
 #ifdef STRATA_WITH_LOOP
 #include "strata/kernels/loop_adapter.hpp"
 #endif
+#include "strata/kernels/lora.hpp"
 #include "strata/kernels/kv_q4.hpp"
 #include "strata/core/layer.hpp"
 #include "strata/core/native_dense.hpp"
@@ -6256,6 +6257,7 @@ bool Prefill::run_impl(const int64_t* tokens, int64_t n, int64_t pos0, std::stri
 #ifdef STRATA_WITH_LOOP
                         if (loop_on) strata::kernels::loop_lora_add(m.mixed, (int) N, m.qkv, (int) C, pass, l, strata::kernels::LoopTarget::kGdnQkv, (int) T, m.cs);
 #endif
+                        strata::kernels::lora_apply_f16(strata::kernels::lora().slot(strata::kernels::LoraTarget::kGdnQkv, l), m.mixed_h, N, T, m.qkv, 0, m.cs);   // --lora
                         if (!z_is_bf16 && (!kva_state_only || kva_gdn_norm) &&
                             !native_proj(m.gemm, wg, m.mixed_h, m.z, T, v.name("attn_gate.weight"), err, 0, 0, m.mixed_bf)) return false;
                     }
@@ -6263,6 +6265,8 @@ bool Prefill::run_impl(const int64_t* tokens, int64_t n, int64_t pos0, std::stri
                     if (loop_on && (!kva_state_only || kva_gdn_norm))
                         strata::kernels::loop_lora_add(m.mixed, (int) N, m.z, (int) ZV, pass, l, strata::kernels::LoopTarget::kGdnZ, (int) T, m.cs);
 #endif
+                    if (!kva_state_only || kva_gdn_norm)
+                        strata::kernels::lora_apply_f16(strata::kernels::lora().slot(strata::kernels::LoraTarget::kGdnZ, l), m.mixed_h, N, T, m.z, 0, m.cs);   // --lora
                     bool ab_cat_done = false;
 #if defined(STRATA_USE_HIP)
                     if (!m.mixed_bf_lo && !m.f16_io &&
@@ -6323,6 +6327,8 @@ bool Prefill::run_impl(const int64_t* tokens, int64_t n, int64_t pos0, std::stri
                         if (loop_on) strata::kernels::loop_lora_add_f16(m.y_h, (int) (ld_y ? ld_y : ZV), m.bo, (int) N, pass, l, strata::kernels::LoopTarget::kGdnOut, (int) T, m.cs);
                     }
 #endif
+                    if (!kva_state_only)
+                        strata::kernels::lora_apply_f16(l, m.y_h, ld_y ? ld_y : ZV, T, m.bo, 0, m.cs);   // --lora (y_h: the normalized y)
                     ++gdn_index;
                     if (kva_state_only) {
                         // the layer consumed no expert: its stream entries must still be released, or the issuer
@@ -6369,16 +6375,20 @@ bool Prefill::run_impl(const int64_t* tokens, int64_t n, int64_t pos0, std::stri
 #ifdef STRATA_WITH_LOOP
                         if (loop_on) strata::kernels::loop_lora_add(m.mixed, (int) N, m.Kc, kKvW, pass, l, strata::kernels::LoopTarget::kQsaK, (int) T, m.cs);
 #endif
+                    strata::kernels::lora_apply_f16(strata::kernels::lora().slot(strata::kernels::LoraTarget::kAttnK, l), m.mixed_h, N, T, m.Kc, 0, m.cs);   // --lora
                         if (!native_proj(m.gemm, wv, m.mixed_h, m.Vc, T, v.name("attn_v.weight"), err, 0, 0, m.mixed_bf)) return false;
 #ifdef STRATA_WITH_LOOP
                         if (loop_on) strata::kernels::loop_lora_add(m.mixed, (int) N, m.Vc, kKvW, pass, l, strata::kernels::LoopTarget::kQsaV, (int) T, m.cs);
 #endif
+                    strata::kernels::lora_apply_f16(strata::kernels::lora().slot(strata::kernels::LoraTarget::kAttnV, l), m.mixed_h, N, T, m.Vc, 0, m.cs);   // --lora
                     }
                     // KVA: the query projections have no consumer when only the KV/indexer state advances
                     if (!kva_state_only && !native_proj(m.gemm, wq, m.mixed_h, m.Qf, T, v.name("attn_q.weight"), err, 0, 0, m.mixed_bf)) return false;
 #ifdef STRATA_WITH_LOOP
                     if (loop_on && !kva_state_only) strata::kernels::loop_lora_add(m.mixed, (int) N, m.Qf, kQFull, pass, l, strata::kernels::LoopTarget::kQsaQ, (int) T, m.cs);
 #endif
+                    if (!kva_state_only)
+                        strata::kernels::lora_apply_f16(strata::kernels::lora().slot(strata::kernels::LoraTarget::kAttnQ, l), m.mixed_h, N, T, m.Qf, 0, m.cs);   // --lora
                     pt.mark(kPfQsaIdxG, cs);   // STRATA_PREFILL_TIMING: "qsa proj" is the k, v and q projections
                     if (!bf16_proj(m.gemm, wik, m.mixed_bf, m.idx_raw, T, v.name("indexer.k_proj.weight"), err, 0, m.mixed_bf_lo)) return false;
                     if (!kva_state_only && !bf16_proj(m.gemm, wiq, m.mixed_bf, m.q_idx, T, v.name("indexer.q_proj.weight"), err, 0, m.mixed_bf_lo)) return false;
@@ -6763,6 +6773,7 @@ bool Prefill::run_impl(const int64_t* tokens, int64_t n, int64_t pos0, std::stri
 #ifdef STRATA_WITH_LOOP
                     if (loop_on) strata::kernels::loop_lora_add_f16(m.attn_h, (int) (ld_a ? ld_a : kQW), m.bo, (int) N, pass, l, strata::kernels::LoopTarget::kQsaO, (int) T, m.cs);
 #endif
+                    strata::kernels::lora_apply_f16(l, m.attn_h, ld_a ? ld_a : ZV, T, m.bo, 0, m.cs);   // --lora
                     ++qsa_index;
                     if (!kv_prefetch_after(l + 1, qsa_index)) return false;
                 } else {
@@ -6873,6 +6884,9 @@ bool Prefill::run_impl(const int64_t* tokens, int64_t n, int64_t pos0, std::stri
                     }
                     // the shared expert and its scalar gate
                     // Run m.sg first while m.mixed_bf is still warm in L2 from gr_upmix + router (bit-exact reorder).
+                    const bool lora_sh_l = strata::kernels::lora().covers(strata::kernels::LoraTarget::kShGate, l) ||
+                                           strata::kernels::lora().covers(strata::kernels::LoraTarget::kShUp, l) ||
+                                           strata::kernels::lora().covers(strata::kernels::LoraTarget::kShDown, l);   // --lora: the shared expert's SwiGLU stays f16
                     auto shared_expert = [&]() -> bool {
                         if (wgi->kind != core::WeightKind::Bf16InF32) { err = "prefill: shared gate is not BF16"; return false; }
                         bool sg_done = rsh_cat_done && rsh_sg_pad > 0;
@@ -6908,20 +6922,23 @@ bool Prefill::run_impl(const int64_t* tokens, int64_t n, int64_t pos0, std::stri
 #ifdef STRATA_WITH_LOOP
                             if (loop_on) strata::kernels::loop_lora_add(m.mixed, (int) N, m.sgate, kFF, pass, l, strata::kernels::LoopTarget::kShGate, (int) T, m.cs);
 #endif
+                            strata::kernels::lora_apply_f16(strata::kernels::lora().slot(strata::kernels::LoraTarget::kShGate, l), m.mixed_h, N, T, m.sgate, 0, m.cs);   // --lora
                             if (!native_proj(m.gemm, wsu, m.mixed_h, m.sup, T, v.name("ffn_up_shexp.weight"), err, 0, 0, m.mixed_bf)) return false;
 #ifdef STRATA_WITH_LOOP
                             if (loop_on) strata::kernels::loop_lora_add(m.mixed, (int) N, m.sup, kFF, pass, l, strata::kernels::LoopTarget::kShUp, (int) T, m.cs);
 #endif
+                            strata::kernels::lora_apply_f16(strata::kernels::lora().slot(strata::kernels::LoraTarget::kShUp, l), m.mixed_h, N, T, m.sup, 0, m.cs);   // --lora
 #ifdef STRATA_WITH_LOOP
-                            swiglu_pair(m.sgate, m.sup, m.sh_h, T, m.cs, loop_on ? nullptr : &sh_bf16);
+                            swiglu_pair(m.sgate, m.sup, m.sh_h, T, m.cs, (loop_on || lora_sh_l) ? nullptr : &sh_bf16);
 #else
-                            swiglu_pair(m.sgate, m.sup, m.sh_h, T, m.cs, &sh_bf16);
+                            swiglu_pair(m.sgate, m.sup, m.sh_h, T, m.cs, lora_sh_l ? nullptr : &sh_bf16);
 #endif
                         }
                         if (!native_proj(m.gemm, wsd, m.sh_h, m.shared, T, v.name("ffn_down_shexp.weight"), err, 0, 0, sh_bf16 ? m.sh_h : nullptr)) return false;
 #ifdef STRATA_WITH_LOOP
                         if (loop_on) strata::kernels::loop_lora_add_f16(m.sh_h, kFF, m.shared, (int) N, pass, l, strata::kernels::LoopTarget::kShDown, (int) T, m.cs);
 #endif
+                        strata::kernels::lora_apply_f16(strata::kernels::lora().slot(strata::kernels::LoraTarget::kShDown, l), m.sh_h, kFF, T, m.shared, 0, m.cs);   // --lora
                         return true;
                     };
                     // Only the router needs to finish before readback. Queue the shared expert afterwards
@@ -11486,7 +11503,9 @@ bool Prefill::lm_run(const std::vector<Seg>& segs, int depth, const std::vector<
                         float* state = ssp->gdn_state + (size_t) (gdn_index - ssp->gdn_ord0) * gdn_floats;
                         float* conv = state + (uint64_t) g.ssm_state_size * g.ssm_v_heads * g.ssm_state_size;
                         if (!native_proj(m.gemm, wqkv, m.mixed_h, m.qkv, T, v.name("attn_qkv.weight"), err, 0, 0, m.mixed_bf)) return false;
+                        strata::kernels::lora_apply_f16(strata::kernels::lora().slot(strata::kernels::LoraTarget::kGdnQkv, l), m.mixed_h, N, T, m.qkv, 0, cs);   // --lora
                         if (!native_proj(m.gemm, wg, m.mixed_h, m.z, T, v.name("attn_gate.weight"), err, 0, 0, m.mixed_bf)) return false;
+                        strata::kernels::lora_apply_f16(strata::kernels::lora().slot(strata::kernels::LoraTarget::kGdnZ, l), m.mixed_h, N, T, m.z, 0, cs);   // --lora
                         if (!bf16_proj(m.gemm, wa, m.mixed_bf, m.ab, T, v.name("ssm_alpha.weight"), err, 2 * HV, m.mixed_bf_lo)) return false;
                         if (!bf16_proj(m.gemm, wb, m.mixed_bf, m.ab + HV, T, v.name("ssm_beta.weight"), err, 2 * HV, m.mixed_bf_lo)) return false;
                         pt.mark(kPfGdnConv, cs);
@@ -11503,6 +11522,7 @@ bool Prefill::lm_run(const std::vector<Seg>& segs, int depth, const std::vector<
                             gdn_recurrence(state, m.hbuf, m.gate, m.beta, m.z, (const float*) wnm->data, EPS, m.y, m.y_h, T, cs);
                         pt.mark(kPfGdnOut, cs);
                         if (!native_proj(m.gemm, wo, m.y_h, m.bo, T, v.name("ssm_out.weight"), err, 0, 0, gdn_y_bf16 ? m.y_h : nullptr)) return false;
+                        strata::kernels::lora_apply_f16(l, m.y_h, ZV, T, m.bo, 0, cs);
                         ++gdn_index;
                     } else if (half == 0) {
                         // ======================= QSA (run_impl's, without its debug dumps) =======================
@@ -11519,6 +11539,13 @@ bool Prefill::lm_run(const std::vector<Seg>& segs, int depth, const std::vector<
                         if (!native_proj(m.gemm, wk, m.mixed_h, m.Kc, T, v.name("attn_k.weight"), err, 0, 0, m.mixed_bf)) return false;
                         if (!native_proj(m.gemm, wv, m.mixed_h, m.Vc, T, v.name("attn_v.weight"), err, 0, 0, m.mixed_bf)) return false;
                         if (!native_proj(m.gemm, wq, m.mixed_h, m.Qf, T, v.name("attn_q.weight"), err, 0, 0, m.mixed_bf)) return false;
+                        {   // --lora on attn_k / attn_v / attn_q
+                            using strata::kernels::LoraTarget;
+                            const auto& lo = strata::kernels::lora();
+                            strata::kernels::lora_apply_f16(lo.slot(LoraTarget::kAttnK, l), m.mixed_h, N, T, m.Kc, 0, cs);
+                            strata::kernels::lora_apply_f16(lo.slot(LoraTarget::kAttnV, l), m.mixed_h, N, T, m.Vc, 0, cs);
+                            strata::kernels::lora_apply_f16(lo.slot(LoraTarget::kAttnQ, l), m.mixed_h, N, T, m.Qf, 0, cs);
+                        }
                         if (!bf16_proj(m.gemm, wik, m.mixed_bf, m.idx_raw, T, v.name("indexer.k_proj.weight"), err, 0, m.mixed_bf_lo)) return false;
                         if (!bf16_proj(m.gemm, wiq, m.mixed_bf, m.q_idx, T, v.name("indexer.q_proj.weight"), err, 0, m.mixed_bf_lo)) return false;
                         if (qsa_fuse_nr()) {
@@ -11637,6 +11664,7 @@ bool Prefill::lm_run(const std::vector<Seg>& segs, int depth, const std::vector<
                         pt.mark(kPfQsa, cs);
                         if (!gated) gate_attn(m.attn, m.Qf, m.attn_h, T, cs);
                         if (!native_proj(m.gemm, wo, m.attn_h, m.bo, T, v.name("attn_output.weight"), err, 0, 0, qsa_o_bf16 ? m.attn_h : nullptr)) return false;
+                        strata::kernels::lora_apply_f16(l, m.attn_h, ZV, T, m.bo, 0, cs);
                         ++qsa_index;
                     } else {
                         // ======================= the FFN half: router + shared expert now, the experts later =========
@@ -11650,10 +11678,16 @@ bool Prefill::lm_run(const std::vector<Seg>& segs, int depth, const std::vector<
                         if (!bf16_proj(m.gemm, wr, m.mixed_bf, m.logits, T, v.name("ffn_gate_inp.weight"), err, 0, m.mixed_bf_lo)) return false;
                         route(m.logits, lb.ids + t0 * K, lb.w + t0 * K, T, m.g->n_expert, cs);
                         if (!native_proj(m.gemm, wsg, m.mixed_h, m.sgate, T, v.name("ffn_gate_shexp.weight"), err, 0, 0, m.mixed_bf)) return false;
+                        strata::kernels::lora_apply_f16(strata::kernels::lora().slot(strata::kernels::LoraTarget::kShGate, l), m.mixed_h, N, T, m.sgate, 0, cs);   // --lora
                         if (!native_proj(m.gemm, wsu, m.mixed_h, m.sup, T, v.name("ffn_up_shexp.weight"), err, 0, 0, m.mixed_bf)) return false;
+                        strata::kernels::lora_apply_f16(strata::kernels::lora().slot(strata::kernels::LoraTarget::kShUp, l), m.mixed_h, N, T, m.sup, 0, cs);   // --lora
                         bool sh_bf16 = false;
-                        swiglu_pair(m.sgate, m.sup, m.sh_h, T, cs, &sh_bf16);
+                        const bool lora_sh_l = strata::kernels::lora().covers(strata::kernels::LoraTarget::kShGate, l) ||
+                                               strata::kernels::lora().covers(strata::kernels::LoraTarget::kShUp, l) ||
+                                               strata::kernels::lora().covers(strata::kernels::LoraTarget::kShDown, l);
+                        swiglu_pair(m.sgate, m.sup, m.sh_h, T, cs, lora_sh_l ? nullptr : &sh_bf16);
                         if (!native_proj(m.gemm, wsd, m.sh_h, m.shared, T, v.name("ffn_down_shexp.weight"), err, 0, 0, sh_bf16 ? m.sh_h : nullptr)) return false;
+                        strata::kernels::lora_apply_f16(strata::kernels::lora().slot(strata::kernels::LoraTarget::kShDown, l), m.sh_h, kFF, T, m.shared, 0, cs);   // --lora
                         if (wgi->kind != core::WeightKind::Bf16InF32) { err = "prefill: shared gate is not BF16"; return false; }
                         m.gemm.bf16(m.mixed_bf, (const uint16_t*) wgi->data, m.sg, T, 1, N);
                         if (m.mixed_bf_lo) m.gemm.bf16(m.mixed_bf_lo, (const uint16_t*) wgi->data, m.sg, T, 1, N, 0, 1.0f);
