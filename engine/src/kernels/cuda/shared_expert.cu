@@ -1917,8 +1917,17 @@ void shared_expert_multi(int n_tok, const float* x, const uint16_t* x_bf16, cons
 #else
     const bool has_down_lora = false;
 #endif
-    if (lora_g) lora_apply(lr.slot(LoraTarget::kShGate, lora_layer), x, n_embd, n_tok, gate, n_ff, stream);
-    if (lora_u) lora_apply(lr.slot(LoraTarget::kShUp, lora_layer), x, n_embd, n_tok, up, n_ff, stream);
+    if (lora_g && lora_u) {
+        const LoraGroupItem sh_gu[2] = {
+            {lr.slot(LoraTarget::kShGate, lora_layer), gate, n_ff},
+            {lr.slot(LoraTarget::kShUp, lora_layer), up, n_ff},
+        };
+        lora_apply_group(sh_gu, 2, x, n_embd, n_tok, stream);
+    } else if (lora_g) {
+        lora_apply(lr.slot(LoraTarget::kShGate, lora_layer), x, n_embd, n_tok, gate, n_ff, stream);
+    } else if (lora_u) {
+        lora_apply(lr.slot(LoraTarget::kShUp, lora_layer), x, n_embd, n_tok, up, n_ff, stream);
+    }
     const int n = (int) (n_ff * n_tok);
     if (fused_swiglu_q81_enabled() && !has_down_lora && !lora_d) {
         native_swiglu_quantize_q8_1(gate, up, nw.q8_1, (int) n_ff, n_tok, stream);
