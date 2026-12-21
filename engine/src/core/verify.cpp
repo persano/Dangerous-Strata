@@ -1513,9 +1513,11 @@ bool Verifier::init(const WeightTable& wt, const ModelGeometry& g, SessionState&
             R_anchor_ = b.take<float>(T * HC * N);
             R_mprev_ = b.take<float>(T * HC * N);
             R_m0_ = b.take<float>(T * HC * N);
+            cd_omega_ = b.take<float>(((uint64_t) T + 3ull) & ~3ull);
+        }
+        if (strata::kernels::loop_adapter().loaded() || strata::kernels::lora().loaded) {
             ab_alpha_ = b.take<float>(T * HV);
             ab_beta_ = b.take<float>(T * HV);
-            cd_omega_ = b.take<float>(((uint64_t) T + 3ull) & ~3ull);
         }
 #endif
         mixed_ = b.take<float>(T * N); bo_ = b.take<float>(T * N);
@@ -2430,6 +2432,16 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
                     else if (strata::kernels::cpu::expert_layout().native) a.q8_mixed = nat_xq_ + (size_t) t * (N / 32) * 36;
                 }
             }
+            if (half == 0 && (strata::kernels::lora().covers(strata::kernels::LoraTarget::kHcDown, l) ||
+                              strata::kernels::lora().covers(strata::kernels::LoraTarget::kHcInject, l) ||
+                              strata::kernels::lora().covers(strata::kernels::LoraTarget::kHcUp, l))) {
+                const auto& lo_t = strata::kernels::lora();
+                return strata::kernels::fused_gr_read_lora(
+                    fa, n, xn_ + (size_t) tb * HC * N,
+                    lo_t.slot(strata::kernels::LoraTarget::kHcDown, l),
+                    lo_t.slot(strata::kernels::LoraTarget::kHcInject, l),
+                    lo_t.slot(strata::kernels::LoraTarget::kHcUp, l), cs);
+            }
             if (strata::kernels::fused_gr_read_persist(fa, n, cs)) return false;   // STRATA_HC_PERSIST=1; q8_mixed is never set there
             return fused_gr_read_multi(fa, n, xn_ + (size_t) tb * HC * N, cs, (prof_on_ && grp == 0) ? prof_ : nullptr,
                                 (int) (l * kProfPer + (half == 0 ? 27 : 30)));
@@ -2511,8 +2523,10 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
                 const bool lora_gdn_l = strata::kernels::lora().covers(strata::kernels::LoraTarget::kGdnQkv, l) ||
                                         strata::kernels::lora().covers(strata::kernels::LoraTarget::kGdnZ, l);   // --lora on qkv / z: the fused and side-stream projections have no LoRA add
                 const bool gdn_nofuse = has_gdn_l || lora_gdn_l;
-                const bool has_ab_l = loop_on && (loop_adapter().has_lora(pass, l, LoopTarget::kGdnA) ||
-                                                  loop_adapter().has_lora(pass, l, LoopTarget::kGdnB));
+                const bool lora_ab_l = strata::kernels::lora().covers(strata::kernels::LoraTarget::kGdnAlpha, l) ||
+                                       strata::kernels::lora().covers(strata::kernels::LoraTarget::kGdnBeta, l);
+                const bool has_ab_l = lora_ab_l || (loop_on && (loop_adapter().has_lora(pass, l, LoopTarget::kGdnA) ||
+                                                                loop_adapter().has_lora(pass, l, LoopTarget::kGdnB)));
                 const bool gdn_sidem = sidem && !gdn_nofuse;
                 const bool gdn_side_proj = side_proj && !gdn_nofuse;
                 const bool gdn_br = br && !gdn_nofuse;
@@ -2762,10 +2776,22 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
                 } else {
 #ifdef STRATA_WITH_LOOP
                 if (has_ab_l) {
-                    bf16_gemv_fp32_mmvf_multi(xm, N, (const uint16_t*) wa->data, ab_alpha_ + (size_t) tb * HV, HV, N, HV, n, cs);
-                    bf16_gemv_fp32_mmvf_multi(xm, N, (const uint16_t*) wb->data, ab_beta_ + (size_t) tb * HV, HV, N, HV, n, cs);
-                    loop_lora_add(xm, (int) N, ab_alpha_ + (size_t) tb * HV, (int) HV, pass, l, LoopTarget::kGdnA, n, cs);
-                    loop_lora_add(xm, (int) N, ab_beta_ + (size_t) tb * HV, (int) HV, pass, l, LoopTarget::kGdnB, n, cs);
+                    for (int t0 = 0; t0 < n; t0 += 8) {
+                        const int nt = std::min(8, n - t0);
+                        bf16_gemv_fp32_mmvf_multi(xm + (size_t) t0 * N, N, (const uint16_t*) wa->data,
+                                                  ab_alpha_ + (size_t) (tb + t0) * HV, HV, N, HV, nt, cs);
+                        bf16_gemv_fp32_mmvf_multi(xm + (size_t) t0 * N, N, (const uint16_t*) wb->data,
+                                                  ab_beta_ + (size_t) (tb + t0) * HV, HV, N, HV, nt, cs);
+                    }
+                    if (loop_on) {
+                        loop_lora_add(xm, (int) N, ab_alpha_ + (size_t) tb * HV, (int) HV, pass, l, LoopTarget::kGdnA, n, cs);
+                        loop_lora_add(xm, (int) N, ab_beta_ + (size_t) tb * HV, (int) HV, pass, l, LoopTarget::kGdnB, n, cs);
+                    }
+                    const strata::kernels::LoraGroupItem ab_items[2] = {
+                        {strata::kernels::lora().slot(strata::kernels::LoraTarget::kGdnAlpha, l), ab_alpha_ + (size_t) tb * HV, HV},
+                        {strata::kernels::lora().slot(strata::kernels::LoraTarget::kGdnBeta, l), ab_beta_ + (size_t) tb * HV, HV},
+                    };
+                    strata::kernels::lora_apply_group(ab_items, 2, xm, N, n, cs);   // --lora
                     loop_gdn_ab_epilogue(ab_alpha_ + (size_t) tb * HV, ab_beta_ + (size_t) tb * HV,
                                          (const float*) wdt->data, (const float*) wsa->data,
                                          gate + (size_t) tb * HV, beta + (size_t) tb * HV, (int) HV, n, cs);
@@ -3451,8 +3477,11 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
                                   LoopTarget::kQsaV, n, cs);
                 }
 #endif
-                strata::kernels::lora_apply(lk, xm, N, n, kcur_ + tb * NKV * HD, NKV * HD, cs);   // --lora
-                strata::kernels::lora_apply(lv, xm, N, n, vcur_ + tb * NKV * HD, NKV * HD, cs);   // --lora
+                const strata::kernels::LoraGroupItem kv_items[2] = {
+                    {lk, kcur_ + tb * NKV * HD, NKV * HD},
+                    {lv, vcur_ + tb * NKV * HD, NKV * HD},
+                };
+                strata::kernels::lora_apply_group(kv_items, 2, xm, N, n, cs);   // --lora
                 if (qb) norm_rope(kcur_ + tb * NKV * HD, wkn, (int) (n * NKV), (int) HD, pos_k + tb * NKV);
                 else for (int t = tb; t < te; ++t) norm_rope(kcur_ + t * NKV * HD, wkn, (int) NKV, (int) HD, pos_ + t * NH);
                 if (st.kv_rot) {   // K and V rotated before they are stored (kv_q4.hpp)
@@ -4780,7 +4809,24 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
         strata::dispatch::notef("head: final mixer q8=%ld fuse_head_gr=%ld native_head=%ld", (long) mix_q8, (long) fuse_head_gr, (long) (head_ != nullptr && head_->loaded()));
         if (head_ != nullptr && head_->loaded())   // the head matrix itself is counted by native_mmvq / native_mmvq_il (n_out = the vocabulary)
             strata::dispatch::notef("head: type %ld, T=%ld columns, vocabulary %ld", (long) head_->type(), (long) T, (long) n_vocab_);
-        if (mix_q8) {
+        const int64_t out_hc_d = strata::kernels::lora().slot(strata::kernels::LoraTarget::kOutHcDown);
+        const int64_t out_hc_u = strata::kernels::lora().slot(strata::kernels::LoraTarget::kOutHcUp);
+        const bool out_hc_lora = strata::kernels::lora().covers(out_hc_d) || strata::kernels::lora().covers(out_hc_u);
+        if (out_hc_lora) {
+            FusedGrArgs fa[kFusedGrWideT];
+            for (int t = h0; t < h0 + HT; ++t) {
+                FusedGrArgs& a = fa[t - h0];
+                a.R = Rt(t); a.R_out = Rt(t); a.apply = fuse_head_gr;
+                if (fuse_head_gr) { a.bo_prev = bo_ + t * N; a.inj_prev = inj2_ + t * HC; a.inject_out = head_inj_; }
+                a.w_norm = (const float*) hn->data; a.w_down = (const uint16_t*) hd->data;
+                a.w_up = (const uint16_t*) hu->data; a.w_inject = nullptr;
+                a.q8_down = (const uint8_t*) hd->hc_q8; a.q8_up = (const uint8_t*) hu->hc_q8;
+                a.s_down = hd->q8_scale; a.s_up = hu->q8_scale;
+                a.eps = EPS; a.lo = lo_ + t * g.hc_lr; a.rs = rs_ + t * HC;
+                a.mixed = head_mixed_ + t * N;
+            }
+            q8_head = strata::kernels::fused_gr_read_lora(fa, HT, xn_ + (size_t) h0 * HC * N, out_hc_d, -1, out_hc_u, cs);
+        } else if (mix_q8) {
             FusedGrArgs fa[kFusedGrWideT];
             for (int t = h0; t < h0 + HT; ++t) {
                 FusedGrArgs& a = fa[t - h0];

@@ -12,6 +12,7 @@
 #include "strata/core/geometry.hpp"
 #include "strata/core/bw_dense_defaults.hpp"
 #include "strata/kernels/fused_gr.hpp"
+#include "strata/kernels/lora.hpp"
 #include <stdexcept>
 #include "strata/kernels/dense_i8_tc.hpp"
 #include "strata/core/r9700_q4.hpp"
@@ -12026,6 +12027,238 @@ bool fused_gr_hc_up32(int on) {
     (void) on;
     return false;
 #endif
+}
+
+// ================================ LoRA-enabled hyper-connection read ================================
+namespace gr_lora {
+
+struct BatchArgs {
+    FusedGrArgs a[kFusedGrMaxT];
+    float* xn;
+    int T;
+};
+
+__global__ void __launch_bounds__(THREADS) norm_kernel(BatchArgs m) {
+    __shared__ float part[WARPS][HC];
+    __shared__ float s_rs[HC];
+    const FusedGrArgs& a = m.a[blockIdx.x];
+    float* xn = m.xn + (size_t) blockIdx.x * D;
+    const int t = threadIdx.x, lane = t & 31, warp = t >> 5;
+    float gw[HC];
+#pragma unroll
+    for (int c = 0; c < HC; ++c) gw[c] = a.apply ? 2.0f * sigmoidf_(a.inj_prev[c] / (float) HC) : 0.0f;
+    float ss[HC] = {0.0f, 0.0f, 0.0f, 0.0f};
+    for (int i = t * 4; i < D; i += THREADS * 4) {
+        const int c = i / N, d = i - c * N;
+        float4 r = *reinterpret_cast<const float4*>(a.R + i);
+        if (a.apply) {
+            const float4 b = *reinterpret_cast<const float4*>(a.bo_prev + d);
+            r.x = fmaf(b.x, gw[c], r.x); r.y = fmaf(b.y, gw[c], r.y);
+            r.z = fmaf(b.z, gw[c], r.z); r.w = fmaf(b.w, gw[c], r.w);
+            *reinterpret_cast<float4*>(a.R_out + i) = r;
+        }
+        const float4 g = *reinterpret_cast<const float4*>(a.w_norm + i);
+        const float sq = r.x * r.x + r.y * r.y + r.z * r.z + r.w * r.w;
+#pragma unroll
+        for (int cc = 0; cc < HC; ++cc) if (cc == c) ss[cc] += sq;
+        *reinterpret_cast<float4*>(xn + i) = make_float4(r.x * g.x, r.y * g.y, r.z * g.z, r.w * g.w);
+    }
+#pragma unroll
+    for (int c = 0; c < HC; ++c) {
+        const float v = warp_sum(ss[c]);
+        if (lane == 0) part[warp][c] = v;
+    }
+    __syncthreads();
+    if (t < HC) {
+        float s = 0.0f;
+        for (int w = 0; w < WARPS; ++w) s += part[w][t];
+        s_rs[t] = rsqrtf(s / (float) N + a.eps);
+        a.rs[t] = s_rs[t];
+    }
+    __syncthreads();
+    for (int i = t; i < D; i += THREADS) xn[i] *= s_rs[i / N];
+}
+
+// Generic multi-token GEMV: y[t, row] = W[row, :] . x[t, :] (W: Q8_0 GGUF, int8+f32 scale, or BF16).
+__global__ void __launch_bounds__(THREADS) gemv_kernel(
+    const float* __restrict__ x, int n_in, int n_out, int T,
+    const uint16_t* __restrict__ w_bf16, const uint8_t* __restrict__ w_q8, const float* __restrict__ s_q8,
+    float* __restrict__ y) {
+    const int warp = threadIdx.x >> 5, lane = threadIdx.x & 31;
+    const int row = blockIdx.x * WARPS + warp;
+    if (row >= n_out) return;
+    const int nb = n_in / 32;
+    const size_t q8_row_bytes = (size_t) nb * 34;
+    float acc[kFusedGrMaxT];
+#pragma unroll
+    for (int t = 0; t < kFusedGrMaxT; ++t) acc[t] = 0.0f;
+    if (w_q8 != nullptr) {
+        const uint8_t* rw = w_q8 + (size_t) row * q8_row_bytes;
+        for (int b = lane; b < nb; b += 32) {
+            const uint8_t* blk = rw + (size_t) b * 34;
+            half dh;
+            std::memcpy(&dh, blk, 2);
+            const float d = __half2float(dh);
+            const int8_t* qs = reinterpret_cast<const int8_t*>(blk + 2);
+            const int col0 = b * 32;
+#pragma unroll
+            for (int t = 0; t < kFusedGrMaxT; ++t) {
+                if (t >= T) break;
+                const float* xt = x + (size_t) t * n_in + col0;
+                float s = 0.0f;
+#pragma unroll
+                for (int i = 0; i < 32; ++i) s = fmaf((float) qs[i], __ldg(xt + i), s);
+                acc[t] = fmaf(d, s, acc[t]);
+            }
+        }
+    } else if (s_q8 != nullptr) {
+        const int8_t* rw = reinterpret_cast<const int8_t*>(w_bf16) + (size_t) row * n_in;
+        const float* rs = s_q8 + (size_t) row * nb;
+        for (int b = lane; b < nb; b += 32) {
+            const float d = __ldg(rs + b);
+            const int col0 = b * 32;
+#pragma unroll
+            for (int t = 0; t < kFusedGrMaxT; ++t) {
+                if (t >= T) break;
+                const float* xt = x + (size_t) t * n_in + col0;
+                float s = 0.0f;
+#pragma unroll
+                for (int i = 0; i < 32; ++i) s = fmaf((float) __ldg(rw + col0 + i), __ldg(xt + i), s);
+                acc[t] = fmaf(d, s, acc[t]);
+            }
+        }
+    } else {
+        const uint4* w4 = reinterpret_cast<const uint4*>(w_bf16 + (size_t) row * n_in);
+        for (int j = lane; j < n_in / 8; j += 32) {
+            const Bf16x8 w = unpack8(__ldg(w4 + j));
+#pragma unroll
+            for (int t = 0; t < kFusedGrMaxT; ++t) {
+                if (t >= T) break;
+                acc[t] += dot8u_ptr(w, x + (size_t) t * n_in + j * 8);
+            }
+        }
+    }
+#pragma unroll
+    for (int t = 0; t < kFusedGrMaxT; ++t) {
+        if (t >= T) break;
+        const float v = warp_sum(acc[t]);
+        if (lane == 0) y[(size_t) t * n_out + row] = v;
+    }
+}
+
+__global__ void silu_div_copy_kernel(BatchArgs m, const float* __restrict__ lo_in,
+                                     const float* __restrict__ inj_in, bool has_inj) {
+    const int t = blockIdx.y;
+    const int i = blockIdx.x * blockDim.x + threadIdx.x;
+    if (i < LR) {
+        const float x = lo_in[(size_t) t * LR + i] / (float) HC;
+        m.a[t].lo[i] = x / (1.0f + __expf(-x));
+    }
+    if (has_inj && i < HC && m.a[t].inject_out != nullptr) {
+        m.a[t].inject_out[i] = inj_in[(size_t) t * HC + i];
+    }
+}
+
+__global__ void gate_mean_kernel(BatchArgs m, const float* __restrict__ xn,
+                                 const float* __restrict__ up) {
+    const int t = blockIdx.y;
+    const int d = blockIdx.x * blockDim.x + threadIdx.x;
+    if (d >= N) return;
+    float s = 0.0f;
+#pragma unroll
+    for (int c = 0; c < HC; ++c) {
+        const size_t idx = (size_t) t * D + (size_t) c * N + d;
+        s += xn[idx] * sigmoidf_(up[idx]);
+    }
+    m.a[t].mixed[d] = s / (float) HC;
+}
+
+struct DevScratch {
+    float* lo = nullptr;
+    float* inj = nullptr;
+    float* up = nullptr;
+    bool ready = false;
+};
+static DevScratch g_scratch[64];
+static std::mutex g_mu;
+
+DevScratch& get_scratch() {
+    int dev = 0;
+    cudaGetDevice(&dev);
+    if (dev < 0 || dev >= 64) dev = 0;
+    DevScratch& sc = g_scratch[dev];
+    if (!sc.ready) {
+        std::lock_guard<std::mutex> lk(g_mu);
+        if (!sc.ready) {
+            cudaMalloc(&sc.lo, (size_t) kFusedGrMaxT * LR * sizeof(float));
+            cudaMalloc(&sc.inj, (size_t) kFusedGrMaxT * HC * sizeof(float));
+            cudaMalloc(&sc.up, (size_t) kFusedGrMaxT * D * sizeof(float));
+            sc.ready = (sc.lo != nullptr && sc.inj != nullptr && sc.up != nullptr);
+        }
+    }
+    return sc;
+}
+
+}  // namespace gr_lora
+
+void fused_gr_lora_ensure() {
+    gr_lora::DevScratch& sc = gr_lora::get_scratch();
+    if (!sc.ready) throw std::runtime_error("fused_gr_lora_ensure: scratch allocation failed");
+}
+
+bool fused_gr_read_lora(const FusedGrArgs* a, int n_tok, float* xn_scratch,
+                        int64_t slot_down, int64_t slot_inject, int64_t slot_up, void* stream) {
+    if (n_tok < 1) return false;
+    gr_lora::DevScratch& sc = gr_lora::get_scratch();
+    if (!sc.ready) throw std::runtime_error("fused_gr_read_lora: scratch allocation failed");
+    const cudaStream_t cs = (cudaStream_t) stream;
+    for (int t0 = 0; t0 < n_tok; t0 += kFusedGrMaxT) {
+        const int T = n_tok - t0 < kFusedGrMaxT ? n_tok - t0 : kFusedGrMaxT;
+        gr_lora::BatchArgs m{};
+        for (int t = 0; t < T; ++t) m.a[t] = a[t0 + t];
+        m.xn = xn_scratch;
+        m.T = T;
+        // 1. norm (+ optional residual fold) -> xn_scratch [T, D]
+        gr_lora::norm_kernel<<<(unsigned) T, THREADS, 0, cs>>>(m);
+        // 2. down (and optional inject) GEMV -> sc.lo / sc.inj
+        const int down_blks = (LR + WARPS - 1) / WARPS;
+        gr_lora::gemv_kernel<<<(unsigned) down_blks, THREADS, 0, cs>>>(
+            xn_scratch, D, LR, T, m.a[0].w_down, m.a[0].q8_down, m.a[0].s_down, sc.lo);
+        const bool has_inj = (m.a[0].w_inject != nullptr || m.a[0].q8_inject != nullptr);
+        if (has_inj) {
+            gr_lora::gemv_kernel<<<1u, THREADS, 0, cs>>>(
+                xn_scratch, D, HC, T, m.a[0].w_inject, m.a[0].q8_inject, nullptr, sc.inj);
+        }
+        // 3. grouped LoRA for down + inject (shares xn_scratch, computes A*x once)
+        LoraGroupItem grp[2] = {};
+        int n_grp = 0;
+        if (slot_down >= 0) grp[n_grp++] = {slot_down, sc.lo, LR};
+        if (has_inj && slot_inject >= 0) grp[n_grp++] = {slot_inject, sc.inj, HC};
+        if (n_grp > 0) lora_apply_group(grp, n_grp, xn_scratch, D, T, cs);
+        // 4. silu(lo / HC) -> sc.lo (and copy to a[t].lo / a[t].inject_out)
+        gr_lora::silu_div_copy_kernel<<<dim3((unsigned) ((LR + 255) / 256), (unsigned) T), 256, 0, cs>>>(
+            m, sc.lo, sc.inj, has_inj);
+        // Copy activated lo back to contiguous sc.lo for up GEMV + LoRA (since silu_div_copy writes m.a[t].lo)
+        // Re-use a tiny in-place loop only if non-contiguous; in verify.cpp m.a[t].lo is contiguous.
+        const bool lo_contig = (T == 1) || (m.a[1].lo - m.a[0].lo == LR);
+        const float* lo_src = sc.lo;
+        if (lo_contig) {
+            lo_src = m.a[0].lo;
+        } else {
+            for (int t = 0; t < T; ++t)
+                cudaMemcpyAsync(sc.lo + (size_t) t * LR, m.a[t].lo, (size_t) LR * sizeof(float),
+                                cudaMemcpyDeviceToDevice, cs);
+        }
+        // 5. up GEMV + LoRA -> sc.up [T, D]
+        const int up_blks = (D + WARPS - 1) / WARPS;
+        gr_lora::gemv_kernel<<<(unsigned) up_blks, THREADS, 0, cs>>>(
+            lo_src, LR, D, T, m.a[0].w_up, m.a[0].q8_up, m.a[0].s_up, sc.up);
+        if (slot_up >= 0) lora_apply(slot_up, lo_src, LR, T, sc.up, D, cs);
+        // 6. gate * mean_c -> m.a[t].mixed
+        gr_lora::gate_mean_kernel<<<dim3((unsigned) ((N + 255) / 256), (unsigned) T), 256, 0, cs>>>(
+            m, xn_scratch, sc.up);
+    }
+    return false;
 }
 
 }  // namespace strata::kernels

@@ -473,4 +473,166 @@ void lora_apply_f16(int64_t layer, const uint16_t* x, int64_t ldx, int64_t n, fl
     apply<uint16_t>(layer, x, ldx, n, y, ldy, stream);
 }
 
+// Non-recomputing grouped small path: computes h_g = A_g * x ONCE per row (across up to 3 targets sharing x)
+// in one down launch, then y_g += B_g * h_g in one up launch (2 launches total instead of 4-6).
+struct LoraDownGroupDesc {
+    const float* a[3];
+    float* h[3];
+    int rank[3];
+    int r_end[3];
+    int n_in;
+    int count;
+};
+struct LoraUpGroupDesc {
+    const float* bt[3];
+    const float* h[3];
+    float* y[3];
+    int64_t ldy[3];
+    int rank[3];
+    int n_out[3];
+    int b_end[3];
+    int count;
+};
+
+template <int NT>
+__global__ void __launch_bounds__(DOWN_THREADS) lora_down_group_kernel(
+    LoraDownGroupDesc d, const float* __restrict__ x, int64_t ldx, const int* __restrict__ on) {
+    if (*on == 0) return;
+    int g = 0;
+    while (g + 1 < d.count && (int) blockIdx.x >= d.r_end[g]) ++g;
+    const int prev = g > 0 ? d.r_end[g - 1] : 0;
+    const int r = (int) blockIdx.x - prev;
+    const int rank = d.rank[g];
+    const int n_in = d.n_in;
+    __shared__ float red[NT][DOWN_WARPS];
+    const int lane = threadIdx.x & 31, warp = threadIdx.x >> 5;
+    const float* ar = d.a[g] + (int64_t) r * n_in;
+    float p[NT];
+#pragma unroll
+    for (int t = 0; t < NT; ++t) p[t] = 0.0f;
+#pragma unroll 4
+    for (int k = threadIdx.x; k < n_in; k += DOWN_THREADS) {
+        const float av = __ldg(ar + k);
+#pragma unroll
+        for (int t = 0; t < NT; ++t) p[t] = fmaf(av, __ldg(x + (int64_t) t * ldx + k), p[t]);
+    }
+#pragma unroll
+    for (int t = 0; t < NT; ++t) {
+        float v = p[t];
+#pragma unroll
+        for (int o = 16; o > 0; o >>= 1) v += __shfl_xor_sync(0xffffffffu, v, o);
+        if (lane == 0) red[t][warp] = v;
+    }
+    __syncthreads();
+    if (threadIdx.x < NT) {
+        float v = 0.0f;
+#pragma unroll
+        for (int w = 0; w < DOWN_WARPS; ++w) v += red[threadIdx.x][w];
+        d.h[g][threadIdx.x * rank + r] = v;
+    }
+}
+
+template <int NT>
+__global__ void __launch_bounds__(UP_THREADS) lora_up_group_kernel(
+    LoraUpGroupDesc d, const int* __restrict__ on) {
+    if (*on == 0) return;
+    int g = 0;
+    while (g + 1 < d.count && (int) blockIdx.x >= d.b_end[g]) ++g;
+    const int prev = g > 0 ? d.b_end[g - 1] : 0;
+    const int local_blk = (int) blockIdx.x - prev;
+    const int rank = d.rank[g];
+    const int n_out = d.n_out[g];
+    const float* h = d.h[g];
+    const float* bt = d.bt[g];
+    float* y = d.y[g];
+    const int64_t ldy = d.ldy[g];
+    extern __shared__ float hs[];
+    for (int i = threadIdx.x; i < NT * rank; i += UP_THREADS) hs[i] = h[i];
+    __syncthreads();
+    const int o = local_blk * UP_THREADS + threadIdx.x;
+    if (o >= n_out) return;
+    float acc[NT];
+#pragma unroll
+    for (int t = 0; t < NT; ++t) acc[t] = 0.0f;
+#pragma unroll 8
+    for (int r = 0; r < rank; ++r) {
+        const float bv = __ldg(bt + (int64_t) r * n_out + o);
+#pragma unroll
+        for (int t = 0; t < NT; ++t) acc[t] = fmaf(bv, hs[t * rank + r], acc[t]);
+    }
+#pragma unroll
+    for (int t = 0; t < NT; ++t) y[(int64_t) t * ldy + o] += acc[t];
+}
+
+template <int NT>
+void launch_group_small(const LoraDownGroupDesc& dd, const LoraUpGroupDesc& ud, const float* x, int64_t ldx,
+                        int max_rank, const int* on, cudaStream_t s) {
+    const unsigned down_blks = (unsigned) dd.r_end[dd.count - 1];
+    const unsigned up_blks = (unsigned) ud.b_end[ud.count - 1];
+    const size_t up_smem = (size_t) NT * max_rank * sizeof(float);
+    lora_down_group_kernel<NT><<<down_blks, DOWN_THREADS, 0, s>>>(dd, x, ldx, on);
+    lora_up_group_kernel<NT><<<up_blks, UP_THREADS, up_smem, s>>>(ud, on);
+}
+
+void lora_apply_group(const LoraGroupItem* items, int count, const float* x, int64_t ldx, int64_t n, void* stream) {
+    if (!g_lora.loaded || n < 1 || count < 1) return;
+    LoraGroupItem active[3];
+    int m = 0;
+    for (int i = 0; i < count && m < 3; ++i) {
+        if (g_lora.covers(items[i].slot)) active[m++] = items[i];
+    }
+    if (m == 0) return;
+    if (m == 1) {
+        apply<float>(active[0].slot, x, ldx, n, active[0].y, active[0].ldy, stream);
+        return;
+    }
+    DevTables& t = g_dev[cur_device()];
+    if (!t.ready()) throw std::runtime_error("lora_apply_group: the adapter is not on this device (lora_replicate)");
+    const cudaStream_t s = (cudaStream_t) stream;
+    const bool cap = capturing(s);
+    if (cap && n > kLoraCaptureTokens) throw std::runtime_error("lora_apply_group: too many tokens for a captured call");
+    const int64_t n_in = g_host[(size_t) active[0].slot].n_in;
+    bool same_in = (cap || n <= 4 * SMALL_N);
+    LoraDownGroupDesc dd = {};
+    LoraUpGroupDesc ud = {};
+    dd.n_in = (int) n_in;
+    dd.count = m;
+    ud.count = m;
+    int r_acc = 0, b_acc = 0, max_rank = 0;
+    for (int i = 0; i < m; ++i) {
+        const LayerHost& h = g_host[(size_t) active[i].slot];
+        const LayerDev& d = t.layers[(size_t) active[i].slot];
+        if (h.n_in != n_in) { same_in = false; break; }
+        dd.a[i] = d.a; dd.h[i] = d.h; dd.rank[i] = (int) h.rank;
+        r_acc += (int) h.rank; dd.r_end[i] = r_acc;
+        ud.bt[i] = d.bt; ud.h[i] = d.h; ud.y[i] = active[i].y;
+        ud.ldy[i] = active[i].ldy ? active[i].ldy : h.n_out;
+        ud.rank[i] = (int) h.rank; ud.n_out[i] = (int) h.n_out;
+        b_acc += (int) ((h.n_out + UP_THREADS - 1) / UP_THREADS); ud.b_end[i] = b_acc;
+        max_rank = std::max(max_rank, (int) h.rank);
+    }
+    if (!same_in) {
+        for (int i = 0; i < m; ++i) apply<float>(active[i].slot, x, ldx, n, active[i].y, active[i].ldy, stream);
+        return;
+    }
+    const int64_t eff_ldx = ldx ? ldx : n_in;
+    for (int64_t t0 = 0; t0 < n; t0 += SMALL_N) {
+        const int nb = (int) std::min<int64_t>(SMALL_N, n - t0);
+        const float* xt = x + t0 * eff_ldx;
+        LoraUpGroupDesc ustep = ud;
+        if (t0 > 0) for (int i = 0; i < m; ++i) ustep.y[i] += t0 * ustep.ldy[i];
+        switch (nb) {
+        case 1: launch_group_small<1>(dd, ustep, xt, eff_ldx, max_rank, t.on, s); break;
+        case 2: launch_group_small<2>(dd, ustep, xt, eff_ldx, max_rank, t.on, s); break;
+        case 3: launch_group_small<3>(dd, ustep, xt, eff_ldx, max_rank, t.on, s); break;
+        case 4: launch_group_small<4>(dd, ustep, xt, eff_ldx, max_rank, t.on, s); break;
+        case 5: launch_group_small<5>(dd, ustep, xt, eff_ldx, max_rank, t.on, s); break;
+        case 6: launch_group_small<6>(dd, ustep, xt, eff_ldx, max_rank, t.on, s); break;
+        case 7: launch_group_small<7>(dd, ustep, xt, eff_ldx, max_rank, t.on, s); break;
+        default: launch_group_small<8>(dd, ustep, xt, eff_ldx, max_rank, t.on, s); break;
+        }
+    }
+    if (cudaPeekAtLastError() != cudaSuccess) throw std::runtime_error("lora_apply_group: launch failed");
+}
+
 }  // namespace strata::kernels

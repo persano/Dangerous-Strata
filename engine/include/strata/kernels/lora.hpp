@@ -71,7 +71,14 @@ enum class LoraTarget : int64_t {
     kShGate = 8,     ///< blk.<l>.ffn_gate_shexp.weight (the shared expert: n_embd -> n_ff_shexp)
     kShUp = 9,       ///< blk.<l>.ffn_up_shexp.weight
     kShDown = 10,    ///< blk.<l>.ffn_down_shexp.weight (n_ff_shexp -> n_embd)
-    kCount = 11,
+    kGdnBeta = 11,   ///< blk.<l>.ssm_beta.weight (GDN: n_embd -> ssm_v_heads)
+    kGdnAlpha = 12,  ///< blk.<l>.ssm_alpha.weight (GDN: n_embd -> ssm_v_heads)
+    kHcDown = 13,    ///< blk.<l>.hc_attn_down.weight (HC: hc*n_embd -> hc_lr)
+    kHcInject = 14,  ///< blk.<l>.hc_attn_inject.weight (HC: hc*n_embd -> hc)
+    kHcUp = 15,      ///< blk.<l>.hc_attn_up.weight (HC: hc_lr -> hc*n_embd)
+    kOutHcDown = 16, ///< output_hc_down.weight (final HC: hc*n_embd -> hc_lr), layer 0 only
+    kOutHcUp = 17,   ///< output_hc_up.weight (final HC: hc_lr -> hc*n_embd), layer 0 only
+    kCount = 18,
 };
 
 struct Lora {
@@ -123,5 +130,13 @@ uint64_t lora_device_bytes(const std::vector<LoraLayerHost>& layers);
 void lora_apply(int64_t layer, const float* x, int64_t ldx, int64_t n, float* y, int64_t ldy, void* stream);
 /// The same with x as FP16 bits (the prompt path's gated attention, `attn_h`).
 void lora_apply_f16(int64_t layer, const uint16_t* x, int64_t ldx, int64_t n, float* y, int64_t ldy, void* stream);
+
+struct LoraGroupItem {
+    int64_t slot = -1;
+    float* y = nullptr;
+    int64_t ldy = 0;
+};
+/// Apply up to 3 slots sharing input `x` without recomputing A*x: one batched `down` launch + one batched `up` launch.
+void lora_apply_group(const LoraGroupItem* items, int count, const float* x, int64_t ldx, int64_t n, void* stream);
 
 }  // namespace strata::kernels
