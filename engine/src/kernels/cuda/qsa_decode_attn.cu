@@ -1125,7 +1125,7 @@ template <int KV_MODE, int NC_ = 2, bool DPP_ = false, int VC_ = 4, bool SWAP_XZ
 __global__ void __launch_bounds__(THREADS, 4) attn_chunk_kernel_pre75(const float* __restrict__ q, QsaAttnPools p,
 #else
 template <int KV_MODE, int NC_ = 2, bool DPP_ = false, int VC_ = 4, bool SWAP_XZ = false>
-__global__ void __launch_bounds__(THREADS) attn_chunk_kernel_pre75(const float* __restrict__ q, QsaAttnPools p,
+__global__ void __launch_bounds__(THREADS, VC_ == 4 ? 4 : 1) attn_chunk_kernel_pre75(const float* __restrict__ q, QsaAttnPools p,
 #endif
                                                                    const int32_t* __restrict__ ids,
                                                                    const int32_t* __restrict__ step, int n_kv_heads,

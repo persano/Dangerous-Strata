@@ -45,6 +45,7 @@
 #include "strata/core/kqp_amd.hpp"
 #include "strata/core/kqp_cuda.hpp"
 #include "strata/core/kqp_parallel.hpp"
+#include "strata/core/q4_opt.hpp"
 #include "s26_tsum.cuh"
 #if !defined(STRATA_HIP_GFX906)
 #include "q8_1_il.cuh"
@@ -1909,7 +1910,7 @@ void launch_multi_n(const void* weights, const void* x_q8_1, float* y, int n_in,
     if (q8_hoist_launch<F, NCOLS>(w, x, y, n_in, n_out, s)) return;   // STRATA_Q8_HOIST
 #endif
 #if !defined(__HIPCC__)
-    if (q8_v70_launch<F, NCOLS>(w, x, y, n_in, n_out, s)) return;   // STRATA_Q8_V70 (Volta)
+    if (q8_v70_launch<F, NCOLS>(w, x, y, n_in, n_out, s)) return;   // STRATA_Q8_V70
 #endif
     if (!g_multi_exact) {
         constexpr int NW = NCOLS <= 4 ? 4 : 2;
@@ -5103,6 +5104,14 @@ bool native_mmvq_pair(int ggml_type, const void* w1, const void* w2, const void*
         return true;
     }
 #endif
+#if !defined(__HIPCC__)
+    switch (ncols) {   // the unrolled kernel (q8_v70_on; sm_86 only), bitwise this one
+        case 2: if (q8_v70_pair_launch<2>(a, b, x, y1, y2, n_in, n_out, s)) { launch_check(); return true; } break;
+        case 3: if (q8_v70_pair_launch<3>(a, b, x, y1, y2, n_in, n_out, s)) { launch_check(); return true; } break;
+        case 4: if (q8_v70_pair_launch<4>(a, b, x, y1, y2, n_in, n_out, s)) { launch_check(); return true; } break;
+        default: break;
+    }
+#endif
     switch (ncols) {
         case 2: q8_0_pair_launch<2>(a, b, x, y1, y2, n_in, n_out, s); break;
         case 3: q8_0_pair_launch<3>(a, b, x, y1, y2, n_in, n_out, s); break;
@@ -5858,7 +5867,11 @@ bool il_pf_default_on(int type, int ncols) {
 }  // namespace
 void native_mmvq_il_tune(int rows) { g_tune_rows = rows; }
 void native_mmvq_il_pf(int pf) { g_il_pf = pf; }
+#if !defined(__HIPCC__)
 bool native_mmvq_set_q8_unroll(int on) { g_q8v_force = on; return q8_v70_on() && !s26_tsum_on(); }
+#else
+bool native_mmvq_set_q8_unroll(int) { return false; }   // the unrolled Q8_0 kernel is CUDA only
+#endif
 
 namespace {
 // sm_80 and newer (measured on sm_86 and sm_120), Volta (sm_70) and Pascal (sm_60, sm_61), each with its own table
