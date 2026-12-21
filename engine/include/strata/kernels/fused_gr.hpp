@@ -80,6 +80,13 @@ constexpr int kFusedGrWideT = kWindowMaxT;
 bool fused_gr_read_multi(const FusedGrArgs* a, int n_tok, float* xn_scratch, void* stream,
                          unsigned long long* stamp_buf = nullptr, int stamp_i0 = 0);
 
+/// Pre-allocate per-device scratch for `fused_gr_read_lora` before CUDA graph capture.
+void fused_gr_lora_ensure();
+/// Hyper-connection read with optional fp32 LoRA adapters on down / inject / up (never modifies default path).
+/// `slot_down`, `slot_inject`, `slot_up` are `Lora::slot(...)` indices (< 0 to skip). Returns false (no q8_1 written).
+bool fused_gr_read_lora(const FusedGrArgs* a, int n_tok, float* xn_scratch,
+                        int64_t slot_down, int64_t slot_inject, int64_t slot_up, void* stream);
+
 /// The tests only: STRATA_HC_Q8_UP32 off (0) / on (1), -1 = the environment; returns whether the current card takes that read now.
 bool fused_gr_hc_up32(int on);
 /// The bench only: the AMD latency-hidden kernels on (1) or off (0); -1 = STRATA_GR_FAST.

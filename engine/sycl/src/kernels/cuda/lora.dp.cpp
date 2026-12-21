@@ -458,4 +458,8 @@ void lora_apply_f16(int64_t layer, const uint16_t* x, int64_t ldx, int64_t n, fl
     apply<uint16_t>(layer, x, ldx, n, y, ldy, stream);
 }
 
+void lora_apply_group(const LoraGroupItem* items, int count, const float* x, int64_t ldx, int64_t n, void* stream) {
+    for (int i = 0; i < count; ++i) apply<float>(items[i].slot, x, ldx, n, items[i].y, items[i].ldy, stream);
+}
+
 }  // namespace strata::kernels
