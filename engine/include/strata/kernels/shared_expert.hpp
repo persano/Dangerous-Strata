@@ -60,6 +60,10 @@ bool shared_expert_native_bf16_enabled();
 #if !defined(STRATA_GPU_METAL) && !defined(STRATA_GPU_SYCL)
 /// Whether the wide-window (T>=9) fused Q8_0 INT8-TC shared expert path is enabled on the active device.
 bool shared_expert_w64_tc_enabled();
+#if !defined(STRATA_USE_SYCL) && !defined(SYCL_LANGUAGE_VERSION)
+/// Minimum token count at which sh_w64_tc activates (0 when disabled, 24 for mode 1, 9 for mode >= 2).
+int shared_expert_w64_tc_min_tok();
+#endif
 #endif
 
 /// Optional native GGUF projections. Each supported type with nonnull data
@@ -118,11 +122,9 @@ void shared_expert_multi(int n_tok, const float* x, const uint16_t* x_bf16, cons
                          const uint16_t* gate_inp_bf16, float* gate, float* up, float* g, float* out, int64_t n_embd,
                          int64_t n_ff, void* stream, const void* x_q8_1_ready = nullptr,
 #ifdef STRATA_WITH_LOOP
-                         int lfuse = 0, int loop_pass = -1, int64_t loop_layer = -1,   // S26 STRATA_LFUSE + Looped adapter LoRA
-                         int64_t lora_layer = -1);   // --lora on the shared expert (LoraTarget::kSh*): the layer, -1 = none
+                         int lfuse = 0, int loop_pass = -1, int64_t loop_layer = -1);   // S26 STRATA_LFUSE + Looped adapter LoRA
 #else
-                         int lfuse = 0, int loop_pass = -1, int64_t loop_layer = -1,   // S26 STRATA_LFUSE: bit 0 gate computed + applied by the caller, bit 1 gate/up pair
-                         int64_t lora_layer = -1);   // (loop_* unused without the looped core)
+                         int lfuse = 0);   // S26 STRATA_LFUSE: bit 0 gate computed + applied by the caller, bit 1 gate/up pair
 #endif
 
 /// The MoE block's final combination, `ref/moe.py::moe` L156:

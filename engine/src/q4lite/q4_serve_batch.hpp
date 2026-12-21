@@ -141,8 +141,7 @@ inline int q4_serve_batch(Q4Engine& E, const ServeCfg& cfg) {
                                   [&](int t) {
                                       proto("T %d", t);
                                       if (is_eos(t)) { finish = "stop"; return false; }
-                                      // as in q4_serve: a STOP ends the request after this window, whose kept tokens are already in the state
-                                      if (in.stop.load()) finish = "cancel";
+                                      if (in.stop.load()) { finish = "cancel"; return false; }
                                       return true;
                                   },
                                   [&]() { if (in.stop.load()) { finish = "cancel"; return true; } return false; }, nullptr, end, err)) {

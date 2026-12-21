@@ -17,11 +17,9 @@
 
 #include <algorithm>
 #include <atomic>
-#include <cmath>
 #include <cstdio>
 #include <filesystem>
 #include <cstdlib>
-#include <limits>
 #include <utility>
 #include <cstring>
 
@@ -248,9 +246,7 @@ bool read_expert_profile(const std::string& path, int64_t n_layers, int64_t n_ex
 std::vector<std::pair<int32_t, int32_t>> rank_learned_profile(int64_t n_layers, int64_t n_expert,
                                                               const std::vector<uint8_t>& resident,
                                                               const std::vector<double>& heat,
-                                                              const std::vector<std::pair<int32_t, int32_t>>& prior,
-                                                              const std::vector<uint64_t>& layer_bytes) {
-    if (n_layers <= 0 || n_expert <= 0) return {};
+                                                              const std::vector<std::pair<int32_t, int32_t>>& prior) {
     const size_t n = (size_t) (n_layers * n_expert);
     std::vector<int64_t> prior_rank(n, INT64_MAX);
     for (size_t r = 0; r < prior.size(); ++r) {
@@ -260,35 +256,13 @@ std::vector<std::pair<int32_t, int32_t>> rank_learned_profile(int64_t n_layers, 
             if (pr == INT64_MAX) pr = (int64_t) r;
         }
     }
-    bool knapsack = false;
-    if (layer_bytes.size() == (size_t) n_layers) {
-        const char* env_k = std::getenv("STRATA_PROFILE_KNAPSACK");
-        const bool enabled = !(env_k && env_k[0] == '0');
-        if (enabled) {
-            uint64_t lo = std::numeric_limits<uint64_t>::max(), hi = 0;
-            for (uint64_t b : layer_bytes) { lo = std::min(lo, b); hi = std::max(hi, b); }
-            knapsack = (lo > 0 && lo != hi);
-        }
-    }
     std::vector<int64_t> order(n);
     for (size_t i = 0; i < n; ++i) order[i] = (int64_t) i;
     auto res = [&](int64_t i) { return (size_t) i < resident.size() && resident[(size_t) i] != 0; };
-    auto ht = [&](int64_t i) -> double {
-        const double raw = (size_t) i < heat.size() ? heat[(size_t) i] : 0.0;
-        return std::isfinite(raw) ? raw : 0.0;
-    };
-    auto score = [&](int64_t i) -> double {
-        const double h = ht(i);
-        if (!knapsack || h <= 0.0) return h;
-        const size_t l = (size_t) (i / n_expert);
-        return h / (double) layer_bytes[l];
-    };
+    auto ht = [&](int64_t i) { return (size_t) i < heat.size() ? heat[(size_t) i] : 0.0; };
     std::stable_sort(order.begin(), order.end(), [&](int64_t a, int64_t b) {
         if (res(a) != res(b)) return res(a);
-        const double sa = score(a), sb = score(b);
-        if (sa != sb) return sa > sb;
-        const double ha = ht(a), hb = ht(b);
-        if (ha != hb) return ha > hb;
+        if (ht(a) != ht(b)) return ht(a) > ht(b);
         if (prior_rank[(size_t) a] != prior_rank[(size_t) b]) return prior_rank[(size_t) a] < prior_rank[(size_t) b];
         return a < b;
     });
@@ -526,6 +500,14 @@ int64_t ExpertCache::slots_within(int64_t bytes) const {
     return (int64_t) (std::upper_bound(off_.begin() + 1, off_.end(), (uint64_t) bytes) - (off_.begin() + 1));
 }
 
+int64_t ExpertCache::slots_after_shrink(int64_t keep_bytes) const {
+    if (segs_.empty()) return live_slots_;
+    int64_t keep = 0, at = 0;
+    while (keep < (int64_t) segs_.size() && at < keep_bytes) at += seg_size_[(size_t) keep++];
+    if (keep >= mapped_segs_) return live_slots_;
+    return slots_within(at);
+}
+
 bool ExpertCache::shrink(int64_t keep_bytes, std::string& err) {
     if (segs_.empty()) {
         err = "the expert cache is not segmented (the engine needs --vram-elastic)";
@@ -695,7 +677,19 @@ bool ExpertCache::open(int64_t n_slots, int64_t n_layers, int64_t n_expert, int6
     }
     // Zeroed so a slot read before it is filled is a DETERMINISTIC wrong answer rather than whatever the
     // allocator handed back.  A stale block of a previous process's memory would still sum to finite floats.
-    if (cudaMemset(base_, 0, (size_t) want) != cudaSuccess) {
+    // On HIP (ROCm 7.x / gfx1031), a single hipMemset across thousands of separately hipMemMap'd 2 MiB VMM
+    // chunks faults in __amd_rocclr_fillBufferAligned; zero one VMM chunk at a time and sync.
+    if (vmm_) {
+        const uint64_t G = vmm_granularity();
+        for (int64_t c = 0; c < vmm_->chunks(); ++c) {
+            if (cudaMemset(base_ + (uint64_t) c * G, 0, (size_t) G) != cudaSuccess) {
+                err = "ExpertCache: cudaMemset of VMM chunk failed";
+                close();
+                return false;
+            }
+        }
+        (void) cudaDeviceSynchronize();
+    } else if (cudaMemset(base_, 0, (size_t) want) != cudaSuccess) {
         err = "ExpertCache: cudaMemset of the slot arena failed";
         close();
         return false;

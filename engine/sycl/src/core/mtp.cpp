@@ -9,6 +9,7 @@
 #include <dpct/dpct.hpp>
 #include "strata/sycl_queue.hpp"
 #include "strata/core/mtp.hpp"
+#include "strata/core/mtp_geometry_error.hpp"
 #include "strata/core/coupled_draft.hpp"
 #include "strata/core/on_device.hpp"
 #if defined(STRATA_HAVE_Q4S)
@@ -32,10 +33,8 @@
 #include "strata/kernels/gr.hpp"
 #include "strata/kernels/kv_q4.hpp"
 #include "strata/kernels/kv_q8.hpp"
-#include "strata/kernels/lora.hpp"
 #include "strata/kernels/native_moe.hpp"
 #include "strata/kernels/native_mmvq.hpp"
-#include "strata/kernels/iq_kernels.hpp"
 #include "strata/kernels/native_qsa.hpp"
 #include "strata/kernels/native_rope.hpp"
 #include "strata/kernels/native_router.hpp"
@@ -623,7 +622,9 @@ bool MtpDrafter::load(const std::string &rt_dir, const ModelGeometry &g,
             if (fmt == "native") {
 #endif
                 if ((f_ne > 0 && f_ne != g.n_expert) || (f_embd > 0 && f_embd != g.n_embd) || (f_ff > 0 && f_ff != g.n_ff)) {
-                    err = "mtp: experts.txt geometry does not match the model";
+                    err = "mtp: experts.txt geometry does not match the model (sidecar " +
+                          mtp_geometry_text(f_ne, f_embd, f_ff) + "; model " +
+                          mtp_geometry_text(g.n_expert, g.n_embd, g.n_ff) + ")";
                     return false;
                 }
                 if (!strata::kernels::native_expert_supported(gu_type, d_type, g.n_embd, g.n_ff)) {
@@ -648,6 +649,17 @@ bool MtpDrafter::load(const std::string &rt_dir, const ModelGeometry &g,
         if (!q4s_experts_) {
 #endif
         const uint64_t bytes = (uint64_t) g.n_expert * expert_blob_bytes_;
+        {
+            if (FILE* pf = std::fopen((rt_dir + "/experts.bin").c_str(), "rb")) {
+                char hdr[16] = {};
+                const size_t got = std::fread(hdr, 1, 15, pf);
+                std::fclose(pf);
+                if (got >= 15 && std::memcmp(hdr, "strata-pack-map", 15) == 0) {
+                    err = "mtp: mapped pack files (qwen4_direct.py) are not supported on SYCL; prepare with tools/iq_pack.py";
+                    return false;
+                }
+            }
+        }
         uint64_t actual_bytes = 0;
         if (!file_size_bytes(rt_dir + "/experts.bin", actual_bytes)) { err = "mtp: cannot open experts.bin"; return false; }
         if (actual_bytes != bytes) {
@@ -736,12 +748,14 @@ bool MtpDrafter::load(const std::string &rt_dir, const ModelGeometry &g,
     const bool kv_int8_was = qsa_kv_int8();
     qsa_set_kv_hybrid(false);
     if (kv_hybrid_was) qsa_set_kv_int8(true);   // the drafter under --kv k8v4: plain INT8
-    uint64_t sb = qsa_state_bytes(g, max_cells, false, ring);
+    // The MTP drafter has no QSA indexer (`with_indexer = false`), so skip allocating the full `idx_pooled` table
+    // even in non-ring (resident, ring = -1 fallback, or STRATA_KV_RING_OFF) layouts.
+    uint64_t sb = qsa_state_bytes(g, max_cells, false, ring, false, true, false, false);
     if (DPCT_CHECK_ERROR(state_arena_ = (void *)strata::malloc_device_guarded(
                              sb, dpct::get_in_order_queue())) != 0) {
         err = "mtp: the K/V state does not fit"; return false;
     }
-    if (qsa_state_init(g, max_cells, state_arena_, st_, &ss.qsa_states[ss.qsa_primary()], ring) == 0) {
+    if (qsa_state_init(g, max_cells, state_arena_, st_, &ss.qsa_states[ss.qsa_primary()], ring, nullptr, nullptr, -1, false) == 0) {
         if (st_.kv_mode == 0) { err = "mtp: state init failed"; return false; }
         std::fprintf(stderr, "strata mtp: no pinned RAM left for the draft layer's K/V copy; keeping it in VRAM\n");
         /*
@@ -751,12 +765,12 @@ bool MtpDrafter::load(const std::string &rt_dir, const ModelGeometry &g,
         sycl::free(state_arena_, dpct::get_in_order_queue());
         st_ = QsaState{};
         ring = -1;   // fully resident
-        sb = qsa_state_bytes(g, max_cells, false, ring);
+        sb = qsa_state_bytes(g, max_cells, false, ring, false, true, false, false);
         if (DPCT_CHECK_ERROR(state_arena_ = (void *)strata::malloc_device_guarded(
                                  sb, dpct::get_in_order_queue())) != 0) {
             err = "mtp: the K/V state does not fit"; return false;
         }
-        if (qsa_state_init(g, max_cells, state_arena_, st_, &ss.qsa_states[ss.qsa_primary()], ring) == 0) { err = "mtp: state init failed"; return false; }
+        if (qsa_state_init(g, max_cells, state_arena_, st_, &ss.qsa_states[ss.qsa_primary()], ring, nullptr, nullptr, -1, false) == 0) { err = "mtp: state init failed"; return false; }
     }
     qsa_set_kv_int8(kv_int8_was);
     qsa_set_kv_hybrid(kv_hybrid_was);
@@ -1179,8 +1193,6 @@ bool MtpDrafter::bind(const WeightTable &wt, const NativeHead *head,
                 strata::kernels::native_q6_k_planar_enabled())   // STRATA_Q6_PLANAR
                 dhead_ = (uint8_t*) strata::kernels::native_q6_k_planar_adopt(dhead_, (int) (row_bytes / 210) * 256,
                                                                               (int) n_dvocab_, "MTP draft head");
-            if (!strata::kernels::lora_add_rows(strata::kernels::LoraTarget::kDraftHead, strata::kernels::LoraTarget::kHead,
-                                                dvocab_host_, err)) return false;
         }
     }
     if (coupled_draft_env() && cparams_ == nullptr && !setup_coupled(err)) return false;
@@ -1552,12 +1564,6 @@ bool MtpDrafter::record_rest(int step_row, dpct::queue_ptr cs,
         const int64_t nv = sub ? n_dvocab_ : n_vocab_;
         native_mmvq(sub ? dhead_type_ : head_->type(), sub ? dhead_ : head_->weights(), xq_, head_logits_, (int) N,
                     (int) nv, T, cs);
-        {
-            const strata::kernels::Lora& lr = strata::kernels::lora();
-            const int64_t slot = lr.slot(sub ? strata::kernels::LoraTarget::kDraftHead : strata::kernels::LoraTarget::kHead);
-            if (lr.covers(slot) && lr.n_out[(size_t) slot] == nv)
-                strata::kernels::lora_apply(slot, sample_, 0, T, head_logits_, 0, cs);
-        }
         if (coupled_rec_) {
             // coupled draft sampling: the target's chain and Philox draw for the row that will verify this draft
             // (counter = this cell + 1, from its step record), penalties over the ring; T == 1 (full layer)

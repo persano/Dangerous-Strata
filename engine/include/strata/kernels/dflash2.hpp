@@ -58,14 +58,6 @@ void df2_attention_bf16(const float* q, const uint16_t* kring, const uint16_t* v
                         int ring_slots, int window, int q_heads, int kv_heads, float* part, void* xq, float* xd, void* stream,
                         const int64_t* tag = nullptr, const int32_t* epoch = nullptr, bool causal = false, int max_chunks = kDf2MaxChunks);
 
-/// The same attention for any drafter geometry: `n_head` query heads over `n_kv` K/V heads, head_dim 128, 8 block rows, q [8][n_head][128],
-/// rings [n_kv][ring_slots][128], kblk/vblk [8][n_kv][128], `part` [kDf2MaxChunks][n_head / 4][32][130] and the output rows n_head * 128 wide.
-/// A work-group takes 4 query heads and all 8 rows (32 queries); those 4 heads share one K/V head, so n_head / n_kv must be a multiple of 4.
-/// df2_attention is this with the Flash-Next geometry (kDf2Kv * kDf2Gqa query heads over kDf2Kv K/V heads).
-void df2_attention_n(const float* q, const float* kring, const float* vring, const float* kblk, const float* vblk, const int32_t* anchor_pos,
-                     int ring_slots, int window, float* part, void* xq, float* xd, void* stream, int n_head, int n_kv, const int64_t* tag = nullptr,
-                     const int32_t* epoch = nullptr);
-
 /// The Q8 GEMM the drafter's matrices run on.  A weight matrix is TILED (see the layout note in dflash2.cu; df2_q8_tile makes it from GGUF Q8_0 blocks):
 /// the int8 plane at `w` (n_out * n_in bytes) then the fp16 scale plane.  Activations are planar (df2_quant_rows and the fused quantizers below):
 /// xq is int8 [col][n_in] (8 columns of n_in bytes), xd float [col][n_in / 32].  Up to 3 matrices that share the input run in one launch; y (matrix i)
@@ -86,6 +78,12 @@ void df2_attention_chunk(int ck);
 /// q4: the weights are the Q4_0 nibble plane (n_out * n_in / 2 bytes, see gemm4_kernel in dflash2.cu) then the fp16 scale plane (df2_q4_tile); all matrices of a launch share the format.
 /// prefer_tc: on CUDA sm_80+, run ncols <= 8 through the INT8 Tensor Core path (gemm_tc_kernel) so results are bitwise identical to ncols > 8 (gemm_batch_tc_kernel) across prefill, decode, and ring rebuild.
 struct Df2Mat { const void* w; float* y; int n_out; bool q4 = false; };
+struct Df2Slots {
+    const uint8_t* codes[3];
+    const float* scales[3];
+    float* output[3][3];
+};
+void df2_slot_gemm(const Df2Mat* mats, int count, Df2Slots slots, int width, int columns, void* stream);
 void df2_gemm(const Df2Mat* mats, int n, const void* xq, const float* xd, int n_in, int ncols, void* stream, bool prefer_tc = false);
 /// Planar quantization of rows x[ncols][K].
 void df2_quant_rows(const float* x, int K, int ncols, void* xq, float* xd, void* stream);
@@ -138,6 +136,19 @@ void df2_record_kv_all(const Df2KvLayerDesc* layers, int n_layers, int heads, co
 /// Top-16 per row of logits [rows][n] (value-descending; ties to the lower index).  idx_map (optional) maps a column to a token id.
 /// scratch: rows * kDf2TopBlocks * 16 * 2 words.  Outputs val[rows][16] and tok[rows][16].  n <= 4096 * kDf2TopBlocks.
 void df2_topk(const float* logits, int n, const int32_t* idx_map, int rows, uint32_t* scratch, float* val, int32_t* tok, void* stream);
+
+/// Repack `n_rows` rows of target head (`head_type`: 2=Q4_0, 8=Q8_0, 14=Q6_K) into row-scaled INT8 (out_i8, out_sc).
+/// If `row_ids != nullptr`, gathers rows `row_ids[0..n_rows-1]` from `head_w`; otherwise repacks contiguous `[0..n_rows)`.
+bool df2_head_repack_i8(int head_type, const void* head_w, const int32_t* row_ids, int n_rows, int n_in,
+                        int8_t* out_i8, float* out_sc, void* stream);
+
+/// Fused INT8 Tensor Core (mma.sync.m16n8k32) top-16 draft head: scores `fn_rows[ndraft, n_in]` against row-scaled
+/// `w_i8[n_rows, n_in]` without materializing global FP32 logits, writing exact top-16 `(val, tok)` directly.
+/// `n_rows_dev` (optional device pointer) bounds active shortlist rows dynamically inside CUDA Graphs (<= max_rows).
+bool df2_head_i8_mma_topk(const int8_t* w_i8, const float* w_sc, const int32_t* idx_map,
+                          int max_rows, const int32_t* n_rows_dev,
+                          const float* fn_rows, int n_in, int ndraft,
+                          uint32_t* scratch, float* top_val, int32_t* top_tok, void* stream);
 
 /// The candidate selector's walk: for row i = 0..rows-1 the 16 candidates' scores are unary[i][j] + dot(succ[tok[i][j]],
 /// pred[prev] * hp[i]) over `rank` values (codebooks are bf16 rows of `rank`), the pick is the argmax, prev = the pick.  Writes

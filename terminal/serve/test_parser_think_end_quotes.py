@@ -180,9 +180,11 @@ class ThinkEndQuotes(unittest.TestCase):
         self.assertEqual("".join(e.text for e in ev if e.kind == "content"), "")
 
     def test_without_declared_tools_nothing_changes(self):
-        text = "plan `x;`" + END + "<tool_call>"
+        # An opening quote before `</think><tool_call>` without declared tools stays quoted (#10195 gate);
+        # a closed inline code span (`` `x;` ``) before `</think>` ends the thinking (#8249 / #8084).
+        text = "plan `" + END + "<tool_call>"
         for step in (1, 7, 100000):
-            self.assertEqual(split(text, step), {"reasoning": "plan `x;`" + END + "<tool_call>", "content": ""}, step)
+            self.assertEqual(split(text, step), {"reasoning": "plan `" + END + "<tool_call>", "content": ""}, step)
 
 
 if __name__ == "__main__":

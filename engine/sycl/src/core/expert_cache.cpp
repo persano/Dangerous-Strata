@@ -5,10 +5,8 @@
 #include <sycl/sycl.hpp>
 #include <dpct/dpct.hpp>
 #include "strata/sycl_queue.hpp"
-#include "strata/sycl_doorbell.hpp"
 #include "strata/core/expert_cache.hpp"
 #include "strata/core/uma.hpp"
-#include "strata/platform/memory.hpp"
 #if defined(STRATA_HAVE_Q4S)
 #include "strata/kernels/cpu/expert_layout.hpp"   // (the Q4S pack rule of fill_slot*)
 #endif
@@ -23,8 +21,6 @@
 #endif
 
 #include <algorithm>
-#include <cmath>
-#include <limits>
 #include <atomic>
 #include <set>
 #include <cstdio>
@@ -315,42 +311,6 @@ size_t device_free_bytes() try {
             std::fprintf(stderr, "strata: the driver reports the whole card as free although this process holds %.2f GiB of it (Arc A750/i915 does this); sizing from the DRM fdinfo instead\n", (double) own / 1073741824.0);
         free_b = (size_t) (total_b - own);
     }
-#if defined(_WIN32)
-    // #4712: Windows Intel Arc iGPU (Lunar Lake 140V / Panther Lake B390): size from WDDM DXGI shared-memory
-    // budget capped by GlobalMemoryStatusEx available RAM minus STRATA_UMA_HEADROOM_GIB so the host never OOMs.
-    {
-        uint32_t did = 0;
-        try { did = (uint32_t) dpct::get_current_device().get_info<sycl::ext::intel::info::device::device_id>(); }
-        catch (...) { did = 0; }
-        uint64_t budget = 0, usage = 0;
-        bool integrated = false;
-        std::string why;
-        if (strata::platform::gpu_shared_memory_budget_intel(did, budget, usage, integrated, why) && integrated) {
-            strata::spin_waits_must_complete(true);
-            const uint64_t head = uma_headroom_bytes();
-            if (budget > usage + head && budget - usage - head > free_b) {
-                static std::atomic<bool> said{false};
-                if (!said.exchange(true))
-                    std::fprintf(stderr, "strata: integrated Arc: sizing from the WDDM shared-memory budget %.1f GiB"
-                                         " - %.1f GiB in use - %.1f GiB headroom\n",
-                                 (double) budget / 1073741824.0, (double) usage / 1073741824.0,
-                                 (double) head / 1073741824.0);
-                free_b = (size_t) (budget - usage - head);
-            }
-            const uint64_t avail = strata::platform::available_physical_memory();
-            if (avail > 0) {
-                const size_t cap = avail > head ? (size_t) (avail - head) : 0;
-                if (cap < free_b) {
-                    static std::atomic<bool> said_cap{false};
-                    if (!said_cap.exchange(true))
-                        std::fprintf(stderr, "strata: integrated Arc: capping cache budget to %.1f GiB available RAM - %.1f GiB headroom = %.1f GiB\n",
-                                     (double) avail / 1073741824.0, (double) head / 1073741824.0, (double) cap / 1073741824.0);
-                    free_b = cap;
-                }
-            }
-        }
-    }
-#endif
     return free_b;
 }
 catch (sycl::exception const &exc) {
@@ -420,9 +380,7 @@ bool read_expert_profile(const std::string& path, int64_t n_layers, int64_t n_ex
 std::vector<std::pair<int32_t, int32_t>> rank_learned_profile(int64_t n_layers, int64_t n_expert,
                                                               const std::vector<uint8_t>& resident,
                                                               const std::vector<double>& heat,
-                                                              const std::vector<std::pair<int32_t, int32_t>>& prior,
-                                                              const std::vector<uint64_t>& layer_bytes) {
-    if (n_layers <= 0 || n_expert <= 0) return {};
+                                                              const std::vector<std::pair<int32_t, int32_t>>& prior) {
     const size_t n = (size_t) (n_layers * n_expert);
     std::vector<int64_t> prior_rank(n, INT64_MAX);
     for (size_t r = 0; r < prior.size(); ++r) {
@@ -432,35 +390,13 @@ std::vector<std::pair<int32_t, int32_t>> rank_learned_profile(int64_t n_layers, 
             if (pr == INT64_MAX) pr = (int64_t) r;
         }
     }
-    bool knapsack = false;
-    if (layer_bytes.size() == (size_t) n_layers) {
-        const char* env_k = std::getenv("STRATA_PROFILE_KNAPSACK");
-        const bool enabled = !(env_k && env_k[0] == '0');
-        if (enabled) {
-            uint64_t lo = std::numeric_limits<uint64_t>::max(), hi = 0;
-            for (uint64_t b : layer_bytes) { lo = std::min(lo, b); hi = std::max(hi, b); }
-            knapsack = (lo > 0 && lo != hi);
-        }
-    }
     std::vector<int64_t> order(n);
     for (size_t i = 0; i < n; ++i) order[i] = (int64_t) i;
     auto res = [&](int64_t i) { return (size_t) i < resident.size() && resident[(size_t) i] != 0; };
-    auto ht = [&](int64_t i) -> double {
-        const double raw = (size_t) i < heat.size() ? heat[(size_t) i] : 0.0;
-        return std::isfinite(raw) ? raw : 0.0;
-    };
-    auto score = [&](int64_t i) -> double {
-        const double h = ht(i);
-        if (!knapsack || h <= 0.0) return h;
-        const size_t l = (size_t) (i / n_expert);
-        return h / (double) layer_bytes[l];
-    };
+    auto ht = [&](int64_t i) { return (size_t) i < heat.size() ? heat[(size_t) i] : 0.0; };
     std::stable_sort(order.begin(), order.end(), [&](int64_t a, int64_t b) {
         if (res(a) != res(b)) return res(a);
-        const double sa = score(a), sb = score(b);
-        if (sa != sb) return sa > sb;
-        const double ha = ht(a), hb = ht(b);
-        if (ha != hb) return ha > hb;
+        if (ht(a) != ht(b)) return ht(a) > ht(b);
         if (prior_rank[(size_t) a] != prior_rank[(size_t) b]) return prior_rank[(size_t) a] < prior_rank[(size_t) b];
         return a < b;
     });

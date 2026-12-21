@@ -160,6 +160,15 @@ HIGH_EFFORT = EFFORT_TEXT["xhigh"]
 LOW_EFFORT = EFFORT_TEXT["low"]
 
 
+# Qwen4-35B-A3B's chat template (qwen4_dialect.py) writes only `Reasoning effort is set to <word>.`
+# at the start of Turn-0's system message (optionally followed by `\n\n# Tools\n\n...`), without the
+# trailing period here so a BPE token merging `.\n\n` stays intact on the splice boundary.
+QWEN4_EFFORT_SWAPS = (
+    ("Reasoning effort is set to xhigh", "Reasoning effort is set to low"),
+    ("Reasoning effort is set to high", "Reasoning effort is set to low"),
+)
+
+
 LOOP_CHECK_EVERY = 512           # output tokens between two looks at the reasoning (at a clean parser boundary)
 
 
@@ -202,24 +211,13 @@ def reasoning_repeat_coverage(text):
     return len(covered) / (len(words) - start)
 
 
-# Qwen4-35B-A3B: its template (chat_template.jinja) writes only `Reasoning effort is set to X.`
-# as the first system message's text, before the tools block if there is one, so the xhigh sentence above is never there
-# and the recovery did nothing for Qwen4.  Its own xhigh or high sentence becomes its own low one, but only when the sentence
-# is the whole effort text: it opens the system message, where the template puts it (a client's system text comes after it
-# or, for Flash-Next, after its own effort text, so a quoted sentence is never touched), and its full stop ends the message
-# or a blank line follows it (the tools block).  The Flash-Next sentences start with the same words and go on (". Please
-# think ..."), so they never match.  Without the full stop: a tokenizer may join it with the blank line after it (".\n\n"
-# as one token); it stays in the prompt as it was.
-QWEN4_EFFORT_SWAPS = (("Reasoning effort is set to xhigh", "Reasoning effort is set to low"),
-                      ("Reasoning effort is set to high", "Reasoning effort is set to low"))
-
-
 def focused_recovery_prompt(tok, ids, generated):
     """The prompt's ids with the xhigh effort sentence of the first system message replaced by the low one, then
     every token generated so far.  A splice of token ids: the prompt is never decoded and encoded again, so a literal
     `</think>` or vision marker in it (#537, #554) stays what it was.  None when the sentence is not there as whole
     tokens in the first system message (a user's text never counts).  No answer or end-of-thinking is inserted.
-    Qwen4's short sentence (QWEN4_EFFORT_SWAPS) counts only as the whole effort text that opens that message."""
+    For Qwen4 prompts, only the Turn-0 header immediately after `<|im_start|>system\\n` (ending Turn-0 with `.` or
+    followed by `.\\n\\n# Tools\\n\\n`) is lowered so quoted text in user or client system instructions never matches."""
     end = tok.encode(IM_END, parse_special=True)
     if len(end) != 1 or end[0] not in ids:
         return None
@@ -230,15 +228,17 @@ def focused_recovery_prompt(tok, ids, generated):
     for i in range(len(head) - len(old) + 1):
         if head[i:i + len(old)] == old:
             return ids[:i] + new + ids[i + len(old):] + list(generated)
-    for high, low in QWEN4_EFFORT_SWAPS:
-        old, new = tok.encode(high, parse_special=False), tok.encode(low, parse_special=False)
-        for i in range(len(head) - len(old) + 1):
-            if head[i:i + len(old)] != old or tok.decode(head[:i]) != "<|im_start|>system\n":
+    prefix = tok.encode("<|im_start|>system\n", parse_special=True)
+    if prefix and head[:len(prefix)] == prefix:
+        for high, low in QWEN4_EFFORT_SWAPS:
+            old = tok.encode(high, parse_special=False)
+            j = len(prefix) + len(old)
+            if not old or head[len(prefix):j] != old:
                 continue
-            j = i + len(old)
-            rest = tok.decode(head[j:j + 4])
-            if (j + 1 == len(head) and rest == ".") or rest.startswith(".\n\n"):
-                return ids[:i] + new + ids[j:] + list(generated)
+            tail = tok.decode(head[j:j + 16])
+            if (len(head) - j <= 16 and tail == ".") or tail.startswith(".\n\n# Tools\n\n"):
+                new = tok.encode(low, parse_special=False)
+                return ids[:len(prefix)] + new + ids[j:] + list(generated)
     return None
 
 

@@ -310,7 +310,7 @@ macro(strata_cuda_prompt_tests)
       target_link_libraries(tree_verify_parity PRIVATE strata_kernels ${_strata_gpu_runtime_target})
       add_test(NAME tree_verify_parity COMMAND tree_verify_parity)
       set_tests_properties(tree_verify_parity PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 300)
-      # the unrolled Q8_0 GEMV (2-4 columns, sm_70 / sm_86 q4_lite): bitwise the default kernel, single and paired (77 elsewhere)
+      # the unrolled Q8_0 GEMV (2-4 columns, sm_70 / sm_86): bitwise the default kernel, single and paired (77 elsewhere)
       add_executable(q8_unroll_parity tests/cuda/q8_unroll_parity.cu)
       target_link_libraries(q8_unroll_parity PRIVATE strata_kernels ${_strata_gpu_runtime_target})
       add_test(NAME q8_unroll_parity COMMAND q8_unroll_parity)
@@ -351,3 +351,15 @@ if(STRATA_ENABLE_CUDA AND STRATA_BUILD_TESTS AND NOT STRATA_ENABLE_HIP AND NOT S
   endif()
 endif()
 endmacro()
+
+option(STRATA_ENABLE_MOE_PROVIDER "Compile CUDA MoE/dense provider dispatch (runtime opt-in)" ON)
+
+function(strata_configure_moe_provider)
+  if(STRATA_ENABLE_CUDA AND NOT STRATA_ENABLE_HIP AND NOT STRATA_HIP_GFX906
+     AND STRATA_ENABLE_MOE_PROVIDER)
+    # Verifier has a provider member. PUBLIC on strata_kernels keeps all targets
+    # including verify.hpp (strata_kernels, strata_engine, strata_prefill, strata)
+    # in agreement on layout while keeping every runtime switch off by default.
+    target_compile_definitions(strata_kernels PUBLIC STRATA_MOE_PROVIDER=1)
+  endif()
+endfunction()

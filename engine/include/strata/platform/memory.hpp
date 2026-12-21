@@ -30,27 +30,19 @@ LockResult lock_resident_ranges(const std::vector<std::pair<void*, uint64_t>>& r
 /// Undo lock_resident for the same region (best effort).
 void unlock_resident(void* p, uint64_t bytes);
 
+/// Windows: take an UNLOCKED region's pages out of the process working set, so clean file pages count as available RAM
+/// (they stay cached on the standby list).  unlock_resident alone leaves them in the working set.  Elsewhere a no-op:
+/// an unlocked file page already counts as available there.
+void trim_resident(void* p, uint64_t bytes);
+
 /// #243, Windows: the GPU's shared (non-local) memory budget and this process's use of it, from DXGI
 /// (IDXGIAdapter3::QueryVideoMemoryInfo, DXGI_MEMORY_SEGMENT_GROUP_NON_LOCAL) for the adapter whose LUID is the
 /// 8 bytes at `luid` (cudaDeviceProp::luid).  Page-locked host memory the GPU maps is charged there.  False (and
 /// `why` says so) when the query is not possible - always elsewhere than Windows.
 bool gpu_shared_memory_budget(const void* luid, uint64_t& budget, uint64_t& usage, std::string& why);
 
-/// Windows, the SYCL port: the same shared (non-local) budget, but for an Intel adapter named by its PCI device
-/// id.  The oneAPI runtime exposes no LUID, so the LUID query above cannot be used from it.  `device_id` 0 takes
-/// the Intel adapter with the largest shared segment.  `integrated` answers whether that adapter has no dedicated
-/// video memory of its own, so its "card memory" is system RAM (an Arc iGPU: the B390 of a Panther Lake PC).
-/// False, and `why` says so, when no adapter matches or anywhere other than Windows.
-bool gpu_shared_memory_budget_intel(uint32_t device_id, uint64_t& budget, uint64_t& usage, bool& integrated,
-                                    std::string& why);
-
 /// The machine's physical RAM in bytes (0 when unknown).
 uint64_t total_physical_memory();
-
-/// The RAM the OS could hand out right now, in bytes (0 when unknown).  On a Windows PC this is
-/// GlobalMemoryStatusEx's ullAvailPhys, which already counts what the desktop and other programs hold - the number a
-/// graphics chip that shares the system memory has to size against, because its own budget says nothing about them.
-uint64_t available_physical_memory();
 
 /// #357/#577: whether the OS file cache could keep the `read_bytes` the expert files are read for, beside
 /// `arena_bytes` of RAM held by the engine's own copy of the experts and `margin` for everything else, with `avail`

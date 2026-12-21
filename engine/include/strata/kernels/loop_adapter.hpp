@@ -83,7 +83,6 @@ struct LoopAdapter {
     int mixer_rank = 128;
     int total_lora_hooks = 0;
     std::string mode = "gated_workspace";
-    bool delta_rms_match = false;
     std::string ckpt_path;
     // strata_dual_coda_loop_v1 (the owner's Qwen4-35B-A3B-Loop.safetensors), trainer 03_train_dual_coda_loop.py:
     bool dual_coda = false;        ///< true: mixer = anchor + sigmoid(gate) * up(silu(down(rms(exit - x)))), entry = the anchor,
@@ -142,9 +141,6 @@ bool loop_adapter_replicate(std::string& err);
 
 /// Free GPU memory held by the global loop adapter (safe to call on shutdown).
 void loop_adapter_free();
-
-/// Bind or clear a borrowed cuBLAS handle and its stream on the current device (e.g. Prefill::Gemm).
-void loop_adapter_set_blas(void* cublas_handle, void* stream);
 
 /// Advance thinking-span state by one token (vllm_looped_qwen38 `compute_thinking_token_mask` semantics with
 /// `default_thinking=False, include_end_token=False`): entering `<think>` turns gating on (inclusive of `<think>`),
