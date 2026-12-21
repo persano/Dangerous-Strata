@@ -144,8 +144,9 @@ std::vector<std::pair<std::string, std::string>> nv_default_env(int major, int m
 #endif
         if (!defaults026) {
             t.push_back({"STRATA_RTX30_Q4", "1"});
-            t.push_back({"STRATA_KQP_CUDA", "1"});
-            t.push_back({"STRATA_KQP_CUDA_FAST", "1"});
+            // Disabled on sm_86 default: RTX 3090 UD-IQ3_XXS DFlash2 regressed prose -10.2% (187.8 vs 209.4 tok/s; 124/238 vs 137/220 drafts accepted) with STRATA_KQP_CUDA=1.
+            // t.push_back({"STRATA_KQP_CUDA", "1"});
+            // t.push_back({"STRATA_KQP_CUDA_FAST", "1"});
             t.push_back({"STRATA_HC_BF16TC", "1"});
             t.push_back({"STRATA_K256_CPASYNC", "1"});
             // #10804: STRATA_PF_GEMM_W8A8=1 breaks 128K deep-context needle recall on sm_86 (4/5 vs 5/5); keep opt-in only.
