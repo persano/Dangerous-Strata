@@ -23,8 +23,6 @@ constexpr int SMALL_N = 8;          // tokens per launch pair of the small path
 constexpr int DOWN_THREADS = 256;   // A x: one block per row of A
 constexpr int DOWN_WARPS = DOWN_THREADS / 32;
 constexpr int UP_THREADS = 128;     // B h: one output per thread
-constexpr int FUSED_THREADS = 256;  // fused A-then-B: 8 warps compute h into smem, then 256 outputs/block
-constexpr int FUSED_RANK = 32;
 constexpr int TILE = 64, TK = 16, TILE_THREADS = 256;
 constexpr int kMaxSplits = 32, kSplitBlocks = 512;   // the tiled A x: K split until about this many blocks
 
@@ -209,127 +207,6 @@ void launch_small(const float* a, const float* bt, float* h, const XT* x, int64_
     lora_up_kernel<NT><<<up_blocks, UP_THREADS, up_smem, s>>>(bt, h, y, ldy, rank, n_out, on);
 }
 
-template <typename XT, int NT>
-__global__ void __launch_bounds__(FUSED_THREADS) lora_fused_kernel(
-    const float* __restrict__ a, const float* __restrict__ bt, const XT* __restrict__ x,
-    int64_t ldx, float* __restrict__ y, int64_t ldy, int rank, int n_in, int n_out,
-    const int* __restrict__ on) {
-    if (*on == 0) return;
-    __shared__ float hs[NT * FUSED_RANK];
-    const int warp = threadIdx.x >> 5;
-    const int lane = threadIdx.x & 31;
-    for (int r = warp; r < rank; r += 8) {
-        const float* ar = a + (int64_t) r * n_in;
-        float p[NT];
-#pragma unroll
-        for (int t = 0; t < NT; ++t) p[t] = 0.0f;
-#pragma unroll 4
-        for (int k = lane; k < n_in; k += 32) {
-            const float av = __ldg(ar + k);
-#pragma unroll
-            for (int t = 0; t < NT; ++t) p[t] = fmaf(av, load_x(x, (int64_t) t * ldx + k), p[t]);
-        }
-#pragma unroll
-        for (int t = 0; t < NT; ++t) {
-            float v = p[t];
-#pragma unroll
-            for (int o = 16; o > 0; o >>= 1) v += __shfl_xor_sync(0xffffffffu, v, o);
-            if (lane == 0) hs[t * rank + r] = v;
-        }
-    }
-    __syncthreads();
-    const int o = blockIdx.x * FUSED_THREADS + threadIdx.x;
-    if (o >= n_out) return;
-    float acc[NT];
-#pragma unroll
-    for (int t = 0; t < NT; ++t) acc[t] = 0.0f;
-    for (int r = 0; r < rank; ++r) {
-        const float bv = __ldg(bt + (int64_t) r * n_out + o);
-#pragma unroll
-        for (int t = 0; t < NT; ++t) acc[t] = fmaf(bv, hs[t * rank + r], acc[t]);
-    }
-#pragma unroll
-    for (int t = 0; t < NT; ++t) y[(int64_t) t * ldy + o] += acc[t];
-}
-
-template <typename XT, int NT>
-void launch_fused(const float* a, const float* bt, const XT* x, int64_t ldx, float* y, int64_t ldy,
-                  int rank, int n_in, int n_out, const int* on, cudaStream_t s) {
-    const unsigned blocks = (unsigned) ((n_out + FUSED_THREADS - 1) / FUSED_THREADS);
-    lora_fused_kernel<XT, NT><<<blocks, FUSED_THREADS, 0, s>>>(a, bt, x, ldx, y, ldy, rank, n_in, n_out, on);
-}
-
-struct LoraGroupDesc {
-    const float* a[3];
-    const float* bt[3];
-    float* y[3];
-    int64_t ldy[3];
-    int rank[3];
-    int n_out[3];
-    int blk_end[3];
-    int n_in;
-    int count;
-};
-
-template <typename XT, int NT>
-__global__ void __launch_bounds__(FUSED_THREADS) lora_fused_group_kernel(
-    LoraGroupDesc desc, const XT* __restrict__ x, int64_t ldx, const int* __restrict__ on) {
-    if (*on == 0) return;
-    int g = 0;
-    while (g + 1 < desc.count && (int) blockIdx.x >= desc.blk_end[g]) ++g;
-    const int prev = g > 0 ? desc.blk_end[g - 1] : 0;
-    const int local_blk = (int) blockIdx.x - prev;
-    const int rank = desc.rank[g];
-    const int n_in = desc.n_in;
-    const int n_out = desc.n_out[g];
-    const float* a = desc.a[g];
-    const float* bt = desc.bt[g];
-    float* y = desc.y[g];
-    const int64_t ldy = desc.ldy[g];
-
-    __shared__ float hs[NT * FUSED_RANK];
-    const int warp = threadIdx.x >> 5;
-    const int lane = threadIdx.x & 31;
-    for (int r = warp; r < rank; r += 8) {
-        const float* ar = a + (int64_t) r * n_in;
-        float p[NT];
-#pragma unroll
-        for (int t = 0; t < NT; ++t) p[t] = 0.0f;
-#pragma unroll 4
-        for (int k = lane; k < n_in; k += 32) {
-            const float av = __ldg(ar + k);
-#pragma unroll
-            for (int t = 0; t < NT; ++t) p[t] = fmaf(av, load_x(x, (int64_t) t * ldx + k), p[t]);
-        }
-#pragma unroll
-        for (int t = 0; t < NT; ++t) {
-            float v = p[t];
-#pragma unroll
-            for (int o = 16; o > 0; o >>= 1) v += __shfl_xor_sync(0xffffffffu, v, o);
-            if (lane == 0) hs[t * rank + r] = v;
-        }
-    }
-    __syncthreads();
-    const int o = local_blk * FUSED_THREADS + threadIdx.x;
-    if (o >= n_out) return;
-    float acc[NT];
-#pragma unroll
-    for (int t = 0; t < NT; ++t) acc[t] = 0.0f;
-    for (int r = 0; r < rank; ++r) {
-        const float bv = __ldg(bt + (int64_t) r * n_out + o);
-#pragma unroll
-        for (int t = 0; t < NT; ++t) acc[t] = fmaf(bv, hs[t * rank + r], acc[t]);
-    }
-#pragma unroll
-    for (int t = 0; t < NT; ++t) y[(int64_t) t * ldy + o] += acc[t];
-}
-
-template <typename XT, int NT>
-void launch_fused_group(const LoraGroupDesc& desc, const XT* x, int64_t ldx, const int* on, cudaStream_t s) {
-    const unsigned blocks = (unsigned) desc.blk_end[desc.count - 1];
-    lora_fused_group_kernel<XT, NT><<<blocks, FUSED_THREADS, 0, s>>>(desc, x, ldx, on);
-}
-
 // C[T, N] (=, or += with `add`) X[T, K] . W, W given as [N, K] (w_nk) or [K, N] row-major, all fp32 but X.
 // 64 x 64 output tile per block, 4 x 4 per thread, K in slabs of 16.  Split K: block z sums k in [z kc, (z+1) kc)
 // into C + z * split_stride (the partial sums, added up by lora_sum_kernel in a fixed order).
@@ -420,28 +297,15 @@ void apply(int64_t layer, const XT* x, int64_t ldx, int64_t n, float* y, int64_t
             const XT* xt = x + t0 * ldx;
             float* yt = y + t0 * ldy;
             const int R = (int) h.rank, I = (int) h.n_in, O = (int) h.n_out;
-            if (R <= FUSED_RANK) {
-                switch (nb) {
-                case 1: launch_fused<XT, 1>(d.a, d.bt, xt, ldx, yt, ldy, R, I, O, t.on, s); break;
-                case 2: launch_fused<XT, 2>(d.a, d.bt, xt, ldx, yt, ldy, R, I, O, t.on, s); break;
-                case 3: launch_fused<XT, 3>(d.a, d.bt, xt, ldx, yt, ldy, R, I, O, t.on, s); break;
-                case 4: launch_fused<XT, 4>(d.a, d.bt, xt, ldx, yt, ldy, R, I, O, t.on, s); break;
-                case 5: launch_fused<XT, 5>(d.a, d.bt, xt, ldx, yt, ldy, R, I, O, t.on, s); break;
-                case 6: launch_fused<XT, 6>(d.a, d.bt, xt, ldx, yt, ldy, R, I, O, t.on, s); break;
-                case 7: launch_fused<XT, 7>(d.a, d.bt, xt, ldx, yt, ldy, R, I, O, t.on, s); break;
-                default: launch_fused<XT, 8>(d.a, d.bt, xt, ldx, yt, ldy, R, I, O, t.on, s); break;
-                }
-            } else {
-                switch (nb) {
-                case 1: launch_small<XT, 1>(d.a, d.bt, d.h, xt, ldx, yt, ldy, R, I, O, t.on, s); break;
-                case 2: launch_small<XT, 2>(d.a, d.bt, d.h, xt, ldx, yt, ldy, R, I, O, t.on, s); break;
-                case 3: launch_small<XT, 3>(d.a, d.bt, d.h, xt, ldx, yt, ldy, R, I, O, t.on, s); break;
-                case 4: launch_small<XT, 4>(d.a, d.bt, d.h, xt, ldx, yt, ldy, R, I, O, t.on, s); break;
-                case 5: launch_small<XT, 5>(d.a, d.bt, d.h, xt, ldx, yt, ldy, R, I, O, t.on, s); break;
-                case 6: launch_small<XT, 6>(d.a, d.bt, d.h, xt, ldx, yt, ldy, R, I, O, t.on, s); break;
-                case 7: launch_small<XT, 7>(d.a, d.bt, d.h, xt, ldx, yt, ldy, R, I, O, t.on, s); break;
-                default: launch_small<XT, 8>(d.a, d.bt, d.h, xt, ldx, yt, ldy, R, I, O, t.on, s); break;
-                }
+            switch (nb) {
+            case 1: launch_small<XT, 1>(d.a, d.bt, d.h, xt, ldx, yt, ldy, R, I, O, t.on, s); break;
+            case 2: launch_small<XT, 2>(d.a, d.bt, d.h, xt, ldx, yt, ldy, R, I, O, t.on, s); break;
+            case 3: launch_small<XT, 3>(d.a, d.bt, d.h, xt, ldx, yt, ldy, R, I, O, t.on, s); break;
+            case 4: launch_small<XT, 4>(d.a, d.bt, d.h, xt, ldx, yt, ldy, R, I, O, t.on, s); break;
+            case 5: launch_small<XT, 5>(d.a, d.bt, d.h, xt, ldx, yt, ldy, R, I, O, t.on, s); break;
+            case 6: launch_small<XT, 6>(d.a, d.bt, d.h, xt, ldx, yt, ldy, R, I, O, t.on, s); break;
+            case 7: launch_small<XT, 7>(d.a, d.bt, d.h, xt, ldx, yt, ldy, R, I, O, t.on, s); break;
+            default: launch_small<XT, 8>(d.a, d.bt, d.h, xt, ldx, yt, ldy, R, I, O, t.on, s); break;
             }
         }
     } else {
@@ -607,69 +471,6 @@ void lora_apply(int64_t layer, const float* x, int64_t ldx, int64_t n, float* y,
 
 void lora_apply_f16(int64_t layer, const uint16_t* x, int64_t ldx, int64_t n, float* y, int64_t ldy, void* stream) {
     apply<uint16_t>(layer, x, ldx, n, y, ldy, stream);
-}
-
-void lora_apply_group(const LoraGroupItem* items, int count, const float* x, int64_t ldx, int64_t n, void* stream) {
-    if (!g_lora.loaded || n < 1 || count < 1) return;
-    LoraGroupItem active[3];
-    int m = 0;
-    for (int i = 0; i < count && m < 3; ++i) {
-        if (g_lora.covers(items[i].slot)) active[m++] = items[i];
-    }
-    if (m == 0) return;
-    if (m == 1) {
-        apply<float>(active[0].slot, x, ldx, n, active[0].y, active[0].ldy, stream);
-        return;
-    }
-    DevTables& t = g_dev[cur_device()];
-    if (!t.ready()) throw std::runtime_error("lora_apply_group: the adapter is not on this device (lora_replicate)");
-    const cudaStream_t s = (cudaStream_t) stream;
-    const bool cap = capturing(s);
-    if (cap && n > kLoraCaptureTokens) throw std::runtime_error("lora_apply_group: too many tokens for a captured call");
-
-    bool can_fuse = (cap || n <= 4 * SMALL_N);
-    const int64_t n_in = g_host[(size_t) active[0].slot].n_in;
-    LoraGroupDesc desc = {};
-    desc.n_in = (int) n_in;
-    desc.count = m;
-    int total_blks = 0;
-    for (int i = 0; i < m; ++i) {
-        const LayerHost& h = g_host[(size_t) active[i].slot];
-        const LayerDev& d = t.layers[(size_t) active[i].slot];
-        if (h.rank > FUSED_RANK || h.n_in != n_in) { can_fuse = false; break; }
-        desc.a[i] = d.a;
-        desc.bt[i] = d.bt;
-        desc.y[i] = active[i].y;
-        desc.ldy[i] = active[i].ldy ? active[i].ldy : h.n_out;
-        desc.rank[i] = (int) h.rank;
-        desc.n_out[i] = (int) h.n_out;
-        total_blks += (int) ((h.n_out + FUSED_THREADS - 1) / FUSED_THREADS);
-        desc.blk_end[i] = total_blks;
-    }
-    if (!can_fuse) {
-        for (int i = 0; i < m; ++i) apply<float>(active[i].slot, x, ldx, n, active[i].y, active[i].ldy, stream);
-        return;
-    }
-    const int64_t eff_ldx = ldx ? ldx : n_in;
-    for (int64_t t0 = 0; t0 < n; t0 += SMALL_N) {
-        const int nb = (int) std::min<int64_t>(SMALL_N, n - t0);
-        const float* xt = x + t0 * eff_ldx;
-        LoraGroupDesc step = desc;
-        if (t0 > 0) {
-            for (int i = 0; i < m; ++i) step.y[i] += t0 * step.ldy[i];
-        }
-        switch (nb) {
-        case 1: launch_fused_group<float, 1>(step, xt, eff_ldx, t.on, s); break;
-        case 2: launch_fused_group<float, 2>(step, xt, eff_ldx, t.on, s); break;
-        case 3: launch_fused_group<float, 3>(step, xt, eff_ldx, t.on, s); break;
-        case 4: launch_fused_group<float, 4>(step, xt, eff_ldx, t.on, s); break;
-        case 5: launch_fused_group<float, 5>(step, xt, eff_ldx, t.on, s); break;
-        case 6: launch_fused_group<float, 6>(step, xt, eff_ldx, t.on, s); break;
-        case 7: launch_fused_group<float, 7>(step, xt, eff_ldx, t.on, s); break;
-        default: launch_fused_group<float, 8>(step, xt, eff_ldx, t.on, s); break;
-        }
-    }
-    if (cudaPeekAtLastError() != cudaSuccess) throw std::runtime_error("lora_apply_group: launch failed");
 }
 
 }  // namespace strata::kernels

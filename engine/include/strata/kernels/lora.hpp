@@ -124,12 +124,4 @@ void lora_apply(int64_t layer, const float* x, int64_t ldx, int64_t n, float* y,
 /// The same with x as FP16 bits (the prompt path's gated attention, `attn_h`).
 void lora_apply_f16(int64_t layer, const uint16_t* x, int64_t ldx, int64_t n, float* y, int64_t ldy, void* stream);
 
-struct LoraGroupItem {
-    int64_t slot = -1;
-    float* y = nullptr;
-    int64_t ldy = 0;
-};
-/// Apply up to 3 slots that share the same input `x` in one launch when small (decode / verify).
-void lora_apply_group(const LoraGroupItem* items, int count, const float* x, int64_t ldx, int64_t n, void* stream);
-
 }  // namespace strata::kernels
