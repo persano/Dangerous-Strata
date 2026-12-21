@@ -3532,6 +3532,8 @@ void Engine::run_moe_pool(Layer& l, int T, int phase) {
             const int count = (int)std::min<size_t>((size_t)pf_half, missing.size() - pf_next);
             const int slot0 = pf_sbase + h * pf_half;
             fetch_prefill_readahead(missing.data() + pf_next, count, base_g, slot0);
+            // #10519: raise pp_stg_used_hi so pp_end() restores overwritten hot slots.
+            if (pp_on && count > 0 && slot0 + count > pp_stg_used_hi) pp_stg_used_hi = slot0 + count;
             for (int n = 0; n < count; ++n) {
                 const int e = missing[pf_next++];
                 const int g = base_g + e;
