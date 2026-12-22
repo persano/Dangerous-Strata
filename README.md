@@ -11,7 +11,8 @@
 >   - **Laptop:** Windows 11 x64 · Intel Core Ultra 7 258V / Arc 140V iGPU (`lnl`, 32 GB Unified RAM) · Intel oneAPI `icx` + driver `32.0.101.9175` (70% Shared GPU Memory Override).
 >   - Other architectures (Turing `sm_75`, Ada/Blackwell, AVX-512, Linux, macOS Metal, AMD HIP) carry community PRs but are not fully tested by me.
 > - **Branches:**
->   - `bleeding-edge` *(default)*: synced to upstream engine **`0.1.89`** (app **`v0.2.37`**, `7c98495a3`) with `ncx` patches (`#10527`, `#10476`, `#10600`) and the `sm_86` `STRATA_KQP_CUDA` fix (`567535ee7`).
+>   - `bleeding-edge` *(default)*: synced to upstream engine **`0.1.90`** (app **`v0.2.38`**, `dcdffb052`, adding **Meta Muse-Glimmer 1.5 30B** + `strata-glimmer` across NVIDIA/AMD/Intel/Apple, single-pass `strata update`, and Qwen4 thinking-to-code fix) with `ncx` patches (`#10527`, `#10476`, `#10600`) and the `sm_86` `STRATA_KQP_CUDA` fix (`567535ee7`).
+>   - `bleeding-edge-v0.2.37-pre-0238`: safety backup of pre-`v0.2.38` `bleeding-edge` (`ade458420`).
 >   - `bleeding-edge-v0.2.36`: preserved full pre-`v0.2.37` fork history (`81ab59681`, 262 commits ahead of `v0.2.36`), including opt-in `feat/lora-dpo-full` (`--lora`), `i8t_ampere.cuh`, `q4_photon.cuh`, `adapt_rank.hpp`, and `STRATA_HC_FAST`.
 >   - `main`: clean mirror of `Niko1221/Strata@main` (`e11d37809`, no fork commits).
 >   - `backup/bleeding-edge-pre0176`: historical engine `0.1.75` snapshot.
