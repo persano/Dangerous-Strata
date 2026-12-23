@@ -1,5 +1,21 @@
 # AGENTS.md
 
+## FORK RULE: never overwrite our code with upstream's (read before any sync)
+
+On 2026-12-21 AGY merged upstream v0.2.37 (`ade458420`) by taking upstream's `engine/` and `terminal/`
+files whole. About 2,950 fork lines in 107 files vanished, DFlash2 silently stopped working with Loop on,
+and speed dropped. Pre-merge state: branch `bleeding-edge-v0.2.36` (`81ab59681`).
+
+- Sync only with `git merge upstream/main`, resolving conflicts hunk by hunk. Never `git checkout
+  upstream/... -- engine terminal`, `-X theirs`, `git checkout --theirs` on code, or any tree-wide copy.
+- Never drop a fork patch because "upstream absorbed it" without showing the equivalent upstream code.
+  If a patch really must go, ask the user first. Keep this section.
+- After the merge, check that fork switches still exist: every `STRATA_*` and `--flag` used by
+  `E:\strata-fork\configs\*.json` must still be found by `git grep` in `engine/` or `terminal/`.
+- Before pushing as done, A/B the live configs against the previous binary and check that the engine log
+  says `DFlash2 drafter on`.
+- The user's current setups are Gaming-DPO and Full-DPO (Loop off, DPO, DFlash2). Benchmark those.
+
 Version 0.2.41, engine 0.1.93. Shipped public model families include
 NemoChonk-Nano-95B-A7B, Qwen4-35B-A3B, Qwen3.8-Flash-Next, Tencent Hy4-Flash,
 Qwen3.6-35B-A3B / Ornith-1.5, Inkling 2 Mini, and Ling-3.2-Air across NVIDIA
