@@ -411,7 +411,8 @@ def extra_args(cfg: dict, base_args: list, exe: str | None = None, *, announce: 
         mtp = None
     loop_file = cfg.get(qwen4_family.LOOP_CONFIG_KEY)
     main_env_override = {qwen4_family.QWEN4_ON_MAIN_ENV: "1"} if main_conv else renv
-    if qwen4_family.loop_drops_mtp(build, be, loop_file and Path(str(loop_file)).is_file() and loop_file, env=main_env_override):       # the GGUF build's / main-route Loop is on: no --mtp
+    allow_loop_mtp = bool(cfg.get("allow_loop_mtp")) or os.environ.get("STRATA_LOOP_MTP", "").strip() == "1"   # fork opt-in (#8481)
+    if not allow_loop_mtp and qwen4_family.loop_drops_mtp(build, be, loop_file and Path(str(loop_file)).is_file() and loop_file, env=main_env_override):       # the GGUF build's / main-route Loop is on: no --mtp
         had = "--mtp" in args or bool(mtp) or df2_active
         if df2_active:
             from strata_control import drafting
