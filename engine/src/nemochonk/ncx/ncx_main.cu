@@ -2723,10 +2723,7 @@ void Engine::setup_experts() {
         }
 #endif
         // Ampere class: when the pool already holds a large share of the experts the PCIe copy path is faster than computing the misses on the CPU (3090: 90.7 vs 83.7-85.5 tok/s)
-        const char* cpu_env = std::getenv("NCX_CPU_EXPERTS");
-        const bool cpu_explicit = (cpu_threads >= 0) || (cpu_env != nullptr);
         if (!cpu_explicit && acfg.cpu_off_pool_frac > 0 && (double)tier.nslots >= acfg.cpu_off_pool_frac * (double)total_experts) thr = 0;
-        const int probe_thr = cpu_env ? std::atoi(cpu_env) : thr;
         if (probe_thr > 0 && link_gbs <= 0.0) {
             // Probe pinned H2D bandwidth with ASPM / Gen1 idle wake-up retry (PR #10436) using a light 32 MiB buffer so 8 GB cards never OOM during probe.
             void* hp = nullptr;
