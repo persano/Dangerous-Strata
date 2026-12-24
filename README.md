@@ -172,7 +172,7 @@ Loads llama.cpp-format LoRA GGUFs at startup (`tools/peft_lora_to_gguf.py` conve
 | `STRATA_Q8_V70`, `STRATA_MMVQ_IL_86Q`, `STRATA_ATTN_PF`, `STRATA_HC_Q8_UP32`, `STRATA_UC_SWZ` | PR `#8778` | Off | Opt-in bit-exact `sm_86` kernel switches (`+2.8%` decode, `+2.3%` cold prefill on `UD-IQ3_XXS`) |
 | `STRATA_CUDA_STACK_BYTES=256` | PR `#9092` | Default | Limit per-thread CUDA stack (`-92 MiB` VRAM on 3090; `+1.8%` decode / `-6 s` load on Flash-Next) |
 | `STRATA_PF_R16=1`, `STRATA_PF_DM16=1` | PR `#9081` | Off | Zero-VRAM R16 residual & DM16 combine (`+1.6%` Full decode; never enable `STRATA_PF_FUSE_COMBINE_WRITE=1`) |
-| `STRATA_NV8211=1` + `sm_120` bit-exact pack | Upstream | Off on `sm_86` | Unlocks `sm_120` bit-exact kernels on `sm_86` Turbo (`+12.8%` decode `291.9 -> 329.3 tok/s`, `+6.5%` edit, bit-exact PPL; Loop OFF only) |
+| `STRATA_NV8211=1` + `sm_120` bit-exact pack | Upstream | Off on `sm_86` | Once `+12.8%` on Turbo; on the 2026-12-24 engines it costs decode (Turbo `348.5` without vs `327.9` with, Full DPO `295.5` vs `286.8`, Full Loop ON `185.2` vs `174.4`; identical decode PPL) |
 | `STRATA_BF16_TC=1` | Upstream | Off | BF16 Tensor Core path; neutral on stock boot, best under GPU-Unlock UEFI (`331.5` tg, `5,166.8` cold pp) |
 | `STRATA_VHEAD_BITPLANE=1` | Upstream + fork fix (`#9151`) | Off | Exact bit-plane LM head. Needs the fork's per-window fix (unfixed builds blow PPL to `1.81M`); `+3.3%` decode on Turbo, `+285 MiB` VRAM; off on Gaming |
 | `STRATA_IQ_SUB64` | PR `#8945` | Auto on `sm_86` | i-quant 64-wide sub-block decode (`+1.4%` decode, `+3.6%` edit on Turbo; `0` turns it off) |
@@ -192,7 +192,7 @@ Loads llama.cpp-format LoRA GGUFs at startup (`tools/peft_lora_to_gguf.py` conve
   - **ON:** Same as Gaming with `--draft-conf 0.35`, minus CPU/Stager governor flags, plus `STRATA_VHEAD_BITPLANE=1`.
   - **OFF:** `STRATA_CPU_GOVERNOR` (100% of all `10,240/10,240` experts sit in 24 GB VRAM) and Turbo's `sm_120` unlock pack (slows Loop ON decode `-2%` to `-3.4%`).
 - **RTX 3090 Qwen4 Full-VRAM Turbo (`:8085`, 256K, Loop OFF + DFlash2 + Knapsack):**
-  - **ON:** Same as Full-VRAM with Loop 2-pass disabled + bit-exact `sm_86` unlock stack (`STRATA_NV8211=1`, `STRATA_MMVQ_IL_WIDE=1`, `STRATA_HC_WIDE_FUSED=1`, `STRATA_SH_W64_TC=2`, `STRATA_DF_PLE=1`, `STRATA_GRAPH_PRIO=1`, `STRATA_LFUSE_PAIR=0`, `STRATA_GDN_NORM_WARP=1`, `STRATA_GR_UP_WIDE=1`, `STRATA_GR_DOWN_TG=1`, `STRATA_QSA_PA_V3=2`, `STRATA_SELECT_F16=3`, `STRATA_DF2_GEMM_TC=1`, `STRATA_GDN_W64_PIPE=8`, `STRATA_BF16_TC=1`).
+  - **ON:** Same as Full-VRAM with Loop 2-pass disabled. The 15-flag `sm_86` unlock pack (`STRATA_NV8211` and company) was removed 2026-12-24: on the rebuilt engine it is `3-6%` slower at decode.
   - **Also ON since 2026-12-10:** `STRATA_VHEAD_BITPLANE=1` (with the `#9151` fix).
   - **OFF (tested & rejected):** `STRATA_HC_Q8/SOA128` (`257.8` tg), `STRATA_PF_FUSE_COMBINE_WRITE=1` (broke edit `427.4`), `STRATA_ADAPT_ALL`, `STRATA_BATCH_PLE_OVERLAP=1`, `Q8_0` PLE shard (`-6.1%` speed for `-0.099` PPL).
 - **RTX 3090 Flash-Next `IQ1_M` *(retired)*:**
