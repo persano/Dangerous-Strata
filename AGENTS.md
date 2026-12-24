@@ -12,6 +12,7 @@ and speed dropped. Pre-merge state: branch `bleeding-edge-v0.2.36` (`81ab59681`)
   If a patch really must go, ask the user first. Keep this section.
 - After the merge, check that fork switches still exist: every `STRATA_*` and `--flag` used by
   `E:\strata-fork\configs\*.json` must still be found by `git grep` in `engine/` or `terminal/`.
+- Then run `python tools/check_fork_merge.py <fork-commit-before> upstream/main` and review every file it lists.
 - Before pushing as done, A/B the live configs against the previous binary and check that the engine log
   says `DFlash2 drafter on`.
 - The user's current setups are Gaming-DPO and Full-DPO (Loop off, DPO, DFlash2). Benchmark those.
