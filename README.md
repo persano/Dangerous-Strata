@@ -11,10 +11,10 @@
 >   - **Laptop:** Windows 11 x64 · Intel Core Ultra 7 258V / Arc 140V iGPU (`lnl`, 32 GB Unified RAM) · Intel oneAPI `icx` + driver `32.0.101.9175` (70% Shared GPU Memory Override).
 >   - Other architectures (Turing `sm_75`, Ada/Blackwell, AVX-512, Linux, macOS Metal, AMD HIP) carry community PRs but are not fully tested by me.
 > - **Branches:**
->   - `bleeding-edge` *(default)*: synced to upstream engine **`0.1.90`** (app **`v0.2.38`**, `dcdffb052`, adding **Meta Muse-Glimmer 1.5 30B** + `strata-glimmer` across NVIDIA/AMD/Intel/Apple, single-pass `strata update`, and Qwen4 thinking-to-code fix) with `ncx` patches (`#10527`, `#10476`, `#10600`) and the `sm_86` `STRATA_KQP_CUDA` fix (`567535ee7`).
->   - `bleeding-edge-v0.2.37-pre-0238`: safety backup of pre-`v0.2.38` `bleeding-edge` (`ade458420`).
->   - `bleeding-edge-v0.2.36`: preserved full pre-`v0.2.37` fork history (`81ab59681`, 262 commits ahead of `v0.2.36`), including opt-in `feat/lora-dpo-full` (`--lora`), `i8t_ampere.cuh`, `q4_photon.cuh`, `adapt_rank.hpp`, and `STRATA_HC_FAST`.
->   - `main`: clean mirror of `Niko1221/Strata@main` (`e11d37809`, no fork commits).
+>   - `bleeding-edge` *(default)*: upstream **`v0.2.41`** (engine **`0.1.93`**, `b931c3063`) merged onto the `v0.2.36` fork code, plus the `sm_86` `STRATA_KQP_CUDA` fix.
+>   - `bleeding-edge-v0.2.36`: full pre-`v0.2.37` fork history (`81ab59681`).
+>   - `backup/bleeding-edge-pre-repair-20261223`: `bleeding-edge` before this repair; its `v0.2.37` merge had overwritten fork code with upstream files.
+>   - `main`: clean mirror of `Niko1221/Strata@main` (`b931c3063`, no fork commits).
 >   - `backup/bleeding-edge-pre0176`: historical engine `0.1.75` snapshot.
 > - **Documentation:**
 >   - [**docs/DANGEROUS_STRATA_PATCHES.md**](docs/DANGEROUS_STRATA_PATCHES.md) — full external PR ledger (mainline-merged vs still open), sync timeline, and credits.
@@ -23,7 +23,22 @@
 
 ---
 
-## Latest Results (2026-12-21, engine `0.1.89` / app `v0.2.37` `bleeding-edge`)
+## Latest Results (2026-12-23, engine `0.1.93` / app `v0.2.41` `bleeding-edge`)
+
+RTX 3090 (250 W), Qwen4-35B-A3B `UD-IQ3_XXS` with DPO-0.35 merged, Loop OFF + DFlash2. Previous build (engine `0.1.85`) against this one, same configs, two runs per arm.
+
+| Workload | Gaming (64K, 9 GB free) | Full (256K) |
+| :--- | :---: | :---: |
+| Decode | `255` → `250 tok/s` (-2%, within spread) | `281` → `286 tok/s` |
+| 32K cold prompt | `4,533` → `4,608 tok/s` | `4,634` → `4,796 tok/s` |
+| Code edit | `875` → `854 tok/s` | `908` → `977 tok/s` |
+| 16-task eval | `16/16` → `16/16` | `16/16` → `16/16` |
+
+Quality against the previous build (Gaming, teacher-forced, 4,995 positions): top-1 agreement `95.06%`, mean KL `0.032`, perplexity `5.790` → `5.819` (0.5% worse; the previous build against itself is `100%`). On 20 whole prompts the first token agrees `100%`. LoRA (`--lora-scaled`) loads and answers. Loop and Turbo profiles were not re-measured.
+
+---
+
+## Earlier Results (2026-12-21, engine `0.1.89` / app `v0.2.37` `bleeding-edge`)
 
 ### `v0.2.37` sync + `sm_86` `STRATA_KQP_CUDA` fix (`567535ee7`, 2026-12-21)
 Upstream `v0.2.37` (`7c98495a3`) absorbed `#8765` (`serve_skip_stopped_window`), `#8778` (cleanroom Ampere `sm_86`), `#10502`, `#10530`, `#9306`, `STRATA_HC_BF16TC`, `STRATA_Q8_V70`, `STRATA_ATTN_PF`, `STRATA_CPU_GOVERNOR`, and `pp_stg_used_hi` (`#10527`). On top, `bleeding-edge` carries the `ncx` commits (`fdb983763`, `df5dcd094`) and disables `STRATA_KQP_CUDA` / `STRATA_KQP_CUDA_FAST` on `sm_86` defaults (`567535ee7`), which caused a **`-10.19%` prose regression** on RTX 3090 (`187.8` vs `209.1 tok/s`, draft accept dropped `135/213` to `124/238`).
@@ -36,7 +51,7 @@ ABBA vs prior `v0.2.36` + `#8765` + `#8778` (`q4_lite_8778`, RTX 3090 idle, `UD-
 | **`prose` (`pt=51`, 250 tok)** | `207.5 tok/s` | **`207.6 tok/s`** | **`+0.05%`** |
 | **`prefill_4k` (`pt=2379`, 120 tok)** | `204.4 tok/s` | **`210.6 tok/s`** | **`+3.03%`** |
 
-*(Opt-in runtime LLM LoRA/DPO `--lora`, `i8t_ampere.cuh`, `q4_photon.cuh`, `adapt_rank.hpp`, and `STRATA_HC_FAST` remain on `bleeding-edge-v0.2.36` and `feat/lora-dpo-full` because upstream `v0.2.37` removed `lora.hpp`/`lora.cu`/`lora.dp.cpp`.)*
+*(That `v0.2.37` merge had dropped LoRA and other fork code; the 2026-12-23 repair restored it.)*
 
 ---
 
