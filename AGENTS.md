@@ -1,6 +1,6 @@
 # AGENTS.md
 
-## FORK RULE: never overwrite our code with upstream's (read before any sync)
+## FORK RULE: upstream replaces our code only when tests show it is better (read before any sync)
 
 On 2026-12-21 AGY merged upstream v0.2.37 (`ade458420`) by taking upstream's `engine/` and `terminal/`
 files whole. About 2,950 fork lines in 107 files vanished, DFlash2 silently stopped working with Loop on,
@@ -8,8 +8,11 @@ and speed dropped. Pre-merge state: branch `bleeding-edge-v0.2.36` (`81ab59681`)
 
 - Sync only with `git merge upstream/main`, resolving conflicts hunk by hunk. Never `git checkout
   upstream/... -- engine terminal`, `-X theirs`, `git checkout --theirs` on code, or any tree-wide copy.
-- Never drop a fork patch because "upstream absorbed it" without showing the equivalent upstream code.
-  If a patch really must go, ask the user first. Keep this section.
+- Upstream code may replace fork code only when testing shows it is better. Test both (fork vs upstream):
+  speed and output quality. Upstream wins: take it. Fork wins: keep ours. Not tested: keep ours.
+- Write down each replacement in the merge commit message: what was replaced, why, and the numbers.
+- On every new rebuild, sync or not, test speed (live configs against the previous binary), quality
+  (`terminal/tools/quant_quality.py` against the previous binary, plus the 16-task eval) and switches.
 - After the merge, check that fork switches still exist: every `STRATA_*` and `--flag` used by
   `E:\strata-fork\configs\*.json` must still be found by `git grep` in `engine/` or `terminal/`.
 - Then run `python tools/check_fork_merge.py <fork-commit-before> upstream/main` and review every file it lists.
