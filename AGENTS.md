@@ -11,6 +11,8 @@ and speed dropped. Pre-merge state: branch `bleeding-edge-v0.2.36` (`81ab59681`)
 - Upstream code may replace fork code only when testing shows it is better. Test both (fork vs upstream):
   speed and output quality. Upstream wins: take it. Fork wins: keep ours. Not tested: keep ours.
 - Write down each replacement in the merge commit message: what was replaced, why, and the numbers.
+- A sync is done only when every engine target builds: `Build-Engines.ps1` `-Target all`, `ncx` and
+  `strata-nemochonk`. No engine older than the merge stays in `bin\`. (2026-12-24: `ncx` did not compile and nobody knew.)
 - On every new rebuild, sync or not, test speed (live configs against the previous binary), quality
   (`terminal/tools/quant_quality.py` against the previous binary, plus the 16-task eval) and switches.
 - After the merge, check that fork switches still exist: every `STRATA_*` and `--flag` used by
