@@ -11,9 +11,11 @@
 >   - **Laptop:** Windows 11 x64 · Intel Core Ultra 7 258V / Arc 140V iGPU (`lnl`, 32 GB Unified RAM) · Intel oneAPI `icx` + driver `32.0.101.9175` (70% Shared GPU Memory Override).
 >   - Other architectures (Turing `sm_75`, Ada/Blackwell, AVX-512, Linux, macOS Metal, AMD HIP) carry community PRs but are not fully tested by me.
 > - **Branches:**
->   - `bleeding-edge` *(default)* — synced to upstream engine **`0.1.81`** (app `v0.2.32`, `5b5df5c20`) with active fork patches on top (`ab086901f`).
->   - `main` — clean mirror of `Niko1221/Strata@main` (`5b5df5c20`, fast-forwarded on every sync, no fork commits).
->   - `backup/bleeding-edge-pre0176` — historical engine `0.1.75` snapshot.
+>   - `bleeding-edge` *(default)*: synced to upstream engine **`0.1.90`** (app **`v0.2.38`**, `dcdffb052`, adding **Meta Muse-Glimmer 1.5 30B** + `strata-glimmer` across NVIDIA/AMD/Intel/Apple, single-pass `strata update`, and Qwen4 thinking-to-code fix) with `ncx` patches (`#10527`, `#10476`, `#10600`) and the `sm_86` `STRATA_KQP_CUDA` fix (`567535ee7`).
+>   - `bleeding-edge-v0.2.37-pre-0238`: safety backup of pre-`v0.2.38` `bleeding-edge` (`ade458420`).
+>   - `bleeding-edge-v0.2.36`: preserved full pre-`v0.2.37` fork history (`81ab59681`, 262 commits ahead of `v0.2.36`), including opt-in `feat/lora-dpo-full` (`--lora`), `i8t_ampere.cuh`, `q4_photon.cuh`, `adapt_rank.hpp`, and `STRATA_HC_FAST`.
+>   - `main`: clean mirror of `Niko1221/Strata@main` (`e11d37809`, no fork commits).
+>   - `backup/bleeding-edge-pre0176`: historical engine `0.1.75` snapshot.
 > - **Documentation:**
 >   - [**docs/DANGEROUS_STRATA_PATCHES.md**](docs/DANGEROUS_STRATA_PATCHES.md) — full external PR ledger (mainline-merged vs still open), sync timeline, and credits.
 >   - [**docs/PREVIOUS_RESULTS.md**](docs/PREVIOUS_RESULTS.md) — stock baselines, Wave A+B / LoRA A/B tables, and superseded SYCL/Vulkan setups.
@@ -21,7 +23,24 @@
 
 ---
 
-## Latest Results (2026-12-16, engine `0.1.81` / app `v0.2.32` `bleeding-edge`)
+## Latest Results (2026-12-21, engine `0.1.89` / app `v0.2.37` `bleeding-edge`)
+
+### `v0.2.37` sync + `sm_86` `STRATA_KQP_CUDA` fix (`567535ee7`, 2026-12-21)
+Upstream `v0.2.37` (`7c98495a3`) absorbed `#8765` (`serve_skip_stopped_window`), `#8778` (cleanroom Ampere `sm_86`), `#10502`, `#10530`, `#9306`, `STRATA_HC_BF16TC`, `STRATA_Q8_V70`, `STRATA_ATTN_PF`, `STRATA_CPU_GOVERNOR`, and `pp_stg_used_hi` (`#10527`). On top, `bleeding-edge` carries the `ncx` commits (`fdb983763`, `df5dcd094`) and disables `STRATA_KQP_CUDA` / `STRATA_KQP_CUDA_FAST` on `sm_86` defaults (`567535ee7`), which caused a **`-10.19%` prose regression** on RTX 3090 (`187.8` vs `209.1 tok/s`, draft accept dropped `135/213` to `124/238`).
+
+ABBA vs prior `v0.2.36` + `#8765` + `#8778` (`q4_lite_8778`, RTX 3090 idle, `UD-IQ3_XXS`, DFlash2):
+
+| Workload | `q4_lite_8778` (prev) | `v0.2.37` (`567535ee7`) | Delta |
+| :--- | :---: | :---: | :---: |
+| **`code` (`pt=46`, 250 tok)** | `252.4 tok/s` | **`258.8 tok/s`** | **`+2.54%`** |
+| **`prose` (`pt=51`, 250 tok)** | `207.5 tok/s` | **`207.6 tok/s`** | **`+0.05%`** |
+| **`prefill_4k` (`pt=2379`, 120 tok)** | `204.4 tok/s` | **`210.6 tok/s`** | **`+3.03%`** |
+
+*(Opt-in runtime LLM LoRA/DPO `--lora`, `i8t_ampere.cuh`, `q4_photon.cuh`, `adapt_rank.hpp`, and `STRATA_HC_FAST` remain on `bleeding-edge-v0.2.36` and `feat/lora-dpo-full` because upstream `v0.2.37` removed `lora.hpp`/`lora.cu`/`lora.dp.cpp`.)*
+
+---
+
+## Earlier Results (2026-12-16, engine `0.1.81` / app `v0.2.32` `bleeding-edge`)
 
 ### `be1215_0232` (`bleeding-edge` `ab086901f`, 2026-12-16): `v0.2.32` sync + `STRATA_DF2_HEAD_IL` default ON
 Synced `upstream/main` (`5b5df5c20`, `v0.2.32` / engine `0.1.81`), keeping fork CUDA optimizations (`STRATA_HC_BF16TC`, `#8517` `iq3_swar_neg`, `STRATA_CPU_GOVERNOR`) and `#9141`'s `sm_86` Tier-1 opt-ins (`T1_REST`). ABBA vs prior live `be1215bf` (`176f59e3b`, 250 W RTX 3090, both with `T1_REST`):
