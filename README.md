@@ -12,7 +12,7 @@
 >   - Other architectures (Turing `sm_75`, Ada/Blackwell, AVX-512, Linux, macOS Metal, AMD HIP) carry community PRs but are not fully tested by me.
 > - **Branches:**
 >   - `bleeding-edge` *(default)*: upstream **`v0.2.41`** (engine **`0.1.93`**, `b931c3063`) merged onto the `v0.2.36` fork code, plus the `sm_86` `STRATA_KQP_CUDA` fix.
->   - `bleeding-edge-v0.2.36`: full pre-`v0.2.37` fork history (`81ab59681`).
+>   - Full pre-`v0.2.37` fork history: commit `81ab59681`, part of this branch's history.
 >   - `backup/bleeding-edge-pre-repair-20261223`: `bleeding-edge` before this repair; its `v0.2.37` merge had overwritten fork code with upstream files.
 >   - `main`: clean mirror of `Niko1221/Strata@main` (`b931c3063`, no fork commits).
 >   - `backup/bleeding-edge-pre0176`: historical engine `0.1.75` snapshot.
