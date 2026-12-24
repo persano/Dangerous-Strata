@@ -44,6 +44,9 @@ const bool gather = [] {
     const char* v = std::getenv("STRATA_IQ_GATHER");
     return v != nullptr && v[0] != '\0' ? std::atoi(v) != 0 : cpu_gather_fast();
 }();
+// FmtX (the VPOPCNTDQ sign masks) for the 2+ token gate/up rows was measured on a Ryzen 9 9950X only, so it is the default
+// on a Zen 5 desktop (cpu_zen5_desktop); other CPUs keep the previous code, the same bits.
+const bool zen5 = cpu_zen5_desktop();
 // the grid lookups by one 64-bit gather of eight entries (IQ2_XXS / IQ2_XS / IQ2_S): `idx` = eight 32-bit indices
 inline __m512i gather64(__m256i idx, const void* grid) { return _mm512_i32gather_epi64(idx, grid, 8); }
 // 8x 64-bit table lookups assembled in vector registers (vbroadcastsd + vpblendd + vinserti64x4): avoids scalar GPR->ZMM packs when !gather
@@ -1088,7 +1091,7 @@ static bool has_vpopcnt() {
 
 void iq512_gu_rows(int type, const uint8_t* blob, size_t gu_row, size_t up_off, int n, const void* const* act, int nt,
                    float* const* ff, int r0, int r1) {
-    const bool vp = has_vpopcnt();
+    const bool vp = zen5 && has_vpopcnt();
     switch (type) {
         case 16: vp ? gu_rows_nt<16, false, FmtX<16>>(nt, blob, gu_row, up_off, n, act, ff, r0, r1)
                     : gu_rows_nt<16>(nt, blob, gu_row, up_off, n, act, ff, r0, r1); break;

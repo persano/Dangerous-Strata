@@ -35,6 +35,9 @@ def _grow(fh, size: int) -> None:
     import msvcrt
     ctypes.windll.kernel32.DeviceIoControl(ctypes.c_void_p(msvcrt.get_osfhandle(fh.fileno())), 0x000900C4,  # FSCTL_SET_SPARSE
                                            None, 0, None, 0, ctypes.byref(ctypes.c_ulong(0)), None)
+    if size <= 0:
+        fh.truncate(0)
+        return
     fh.seek(size - 1)
     fh.write(b"\0")
 

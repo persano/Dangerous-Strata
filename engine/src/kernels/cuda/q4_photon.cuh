@@ -147,11 +147,11 @@ __device__ __forceinline__ bool q4p_load1(const QsaAttnPools& p, const uint16_t*
         const int8_t* codes = value ? p.v_q : p.k_q;
         const uint16_t* scales = value ? p.v_scale : p.k_scale;
         const float sc = __half2float(__ushort_as_half(scales[row * (HD / KV_Q8_GROUP) + d / KV_Q8_GROUP]));
-        out = Q8_CODE(p, codes[row * HD + d]) * sc;
+        out = (qsa_pools_fp8(p) ? q8_code<true>(codes[row * HD + d]) : q8_code<false>(codes[row * HD + d])) * sc;
     } else if constexpr (KV_MODE == 3) {
         if (!value) {
             const float sc = __half2float(__ushort_as_half(p.k_scale[row * (HD / KV_Q8_GROUP) + d / KV_Q8_GROUP]));
-            out = Q8_CODE(p, p.k_q[row * HD + d]) * sc;
+            out = (qsa_pools_fp8(p) ? q8_code<true>(p.k_q[row * HD + d]) : q8_code<false>(p.k_q[row * HD + d])) * sc;
         } else {
             constexpr int bph = (HD / QK4_0) * sizeof(block_q4_0);
             const block_q4_0* blk = reinterpret_cast<const block_q4_0*>(p.v_q4 + row * bph) + (d / QK4_0);

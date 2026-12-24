@@ -1,5 +1,6 @@
 // src/core/pinned.cu - P2.S1: the pinned host arena and the parallel expert load.
 #include "strata/core/pinned.hpp"
+#include "strata/core/pin_by_need_cap.hpp"
 #include "strata/core/halo_q4.hpp"
 #include "strata/platform/memory.hpp"
 #include "strata/core/pin_budget.hpp"
@@ -681,7 +682,10 @@ bool sliced_pin_limit(uint64_t& limit, std::string& why) {
     }
     (void) cudaGetLastError();
     const uint64_t ram = strata::platform::total_physical_memory();
-    if (ram == 0) return false;
+    if (ram == 0) {
+        why = err + "; total_physical_memory unavailable";
+        return false;
+    }
     limit = ram / 2 > 8 * GiB ? ram / 2 - 8 * GiB : 0;
     std::snprintf(buf, sizeof buf, "%s: RAM/2 - 8 GiB of %.1f GiB", err.c_str(), (double) ram / GiB);
     why = buf;
@@ -1021,7 +1025,9 @@ std::mutex g_reg_mu;
 std::vector<void*> g_reg_starts;
 #endif
 
-cudaError_t register_range(PinnedArena& arena, void* p, uint64_t n) {
+// `alias_rejected` (optional): set when the #3431 alias check, not the driver, rejected the range.  `keep_rejected`: such a
+// range stays registered (and unused), for the caller to unregister; see pin by need.  Only the first rejection is logged.
+cudaError_t register_range(PinnedArena& arena, void* p, uint64_t n, bool* alias_rejected = nullptr, bool keep_rejected = false) {
     const cudaError_t e = pin_register(p, (size_t) n, cudaHostRegisterPortable | cudaHostRegisterMapped);
 #if defined(__linux__)
     if (e == cudaSuccess) {
@@ -1032,14 +1038,19 @@ cudaError_t register_range(PinnedArena& arena, void* p, uint64_t n) {
 #if defined(_WIN32) && defined(STRATA_USE_HIP)
     std::string why;
     if (e == cudaSuccess && !claim_alias(p, n, arena.alias_claims, why)) {
-        (void) pin_unregister(p);
+        if (!keep_rejected) (void) pin_unregister(p);
         (void) cudaGetLastError();
-        std::fprintf(stderr, "strata pin: %s; that range stays unregistered (#3431)\n", why.c_str());
-        arena.note = "left unregistered: " + why + " (#3431); " + arena.note;
+        if (arena.note.find("(#3431)") == std::string::npos) {
+            std::fprintf(stderr, "strata pin: %s; that range stays unregistered (#3431)\n", why.c_str());
+            arena.note = "left unregistered: " + why + " (#3431); " + arena.note;
+        }
+        if (alias_rejected) *alias_rejected = true;
         return cudaErrorMemoryAllocation;
     }
 #else
     (void) arena;
+    (void) alias_rejected;
+    (void) keep_rejected;
 #endif
     return e;
 }
@@ -1176,6 +1187,23 @@ PinnedArena::PinnedArena(uint64_t bytes, const std::vector<uint64_t>& bounds,
             cap = (uint64_t) env_gib << 30;
             cap_why = "by STRATA_ARENA_PIN_GIB";
         }
+#if defined(__linux__) && defined(STRATA_USE_HIP)
+        // Linux AMDGPU/TTM limits total pinned GTT pages via /sys/module/ttm/parameters/pages_limit (4 KiB pages).
+        // Cap auto pinned RAM to 85% of that limit so hipHostRegister never stalls (overflow stays safely in pageable RAM).
+        if (env_gib != 0) {
+            if (std::FILE* tf = std::fopen("/sys/module/ttm/parameters/pages_limit", "r")) {
+                unsigned long long pages = 0;
+                if (std::fscanf(tf, "%llu", &pages) == 1 && pages > 0 && pages < (1ull << 48)) {
+                    const uint64_t ttm_cap = static_cast<uint64_t>(0.85 * static_cast<double>(pages) * 4096.0);
+                    if (ttm_cap > 0 && (cap == 0 || ttm_cap < cap)) {
+                        cap = ttm_cap;
+                        cap_why = "by Linux AMDGPU ttm.pages_limit (85% safe cap; overflow uses pageable RAM)";
+                    }
+                }
+                std::fclose(tf);
+            }
+        }
+#endif
         const bool capped = cap > 0 && cap < bytes && bounds.size() >= 2;
         const cudaError_t e = capped ? cudaSuccess :
             register_range(*this, base, bytes);
@@ -1274,26 +1302,49 @@ PinnedArena::PinnedArena(uint64_t bytes, ByNeed, const std::vector<std::pair<uin
     if (base == nullptr) return;
     // (No slice placement here: the ByNeed arena may be padded per blob - see place_arena_numa_slices_win.)
     // Register BEFORE any page is touched (see the first constructor).  Same caps as there: the engine's
-    // `max_pinned_bytes`, else STRATA_ARENA_PIN_GIB=N (> 0); "auto" (-2) is the sliced pin's and does not apply.
+    // `max_pinned_bytes`, else STRATA_ARENA_PIN_GIB=N (> 0).  On Windows, unset defaults to 29 GiB, "auto" (-2)
+    // queries sliced_pin_limit() (falling back to 29 GiB if unavailable or 0), and 0 removes the cap.
     const int env_gib = arena_pin_cap_gib();
-    uint64_t cap = max_pinned_bytes;
-    if (cap == 0 && env_gib > 0) cap = (uint64_t) env_gib << 30;
+    const bool none = arena_no_register();   // 153-igpu UMA mode: register no range at all; every byte is a locked "hole" below
 #ifdef _WIN32
-    // WDDM: the pin must leave margin (the budget is ~RAM/2 and later cudaMallocs need room).  Unset: 29 GiB;
-    // "auto" (-2): the sliced pin's shared-memory-budget limit (29 GiB when it cannot be worked out);
-    // STRATA_ARENA_PIN_GIB=0 ("the whole arena"): no cap, up to the driver's refusal.
-    if (cap == 0 && env_gib != 0) {
-        uint64_t lim = 0;
-        std::string why;
-        cap = env_gib == -2 && sliced_pin_limit(lim, why) && lim > 0 ? lim : (29ull << 30);
+    constexpr bool kWinHost = true;
+#else
+    constexpr bool kWinHost = false;
+#endif
+    bool auto_lim_ok = false;
+    uint64_t auto_lim_bytes = 0;
+    std::string auto_lim_why;
+#ifdef _WIN32
+    if (by_need_needs_auto_limit(kWinHost, none, env_gib, max_pinned_bytes))
+        auto_lim_ok = sliced_pin_limit(auto_lim_bytes, auto_lim_why);
+#endif
+    const ByNeedCapDecision cap_decision = resolve_by_need_cap(
+        kWinHost, none, env_gib, max_pinned_bytes, auto_lim_ok, auto_lim_bytes, auto_lim_why);
+    uint64_t cap = cap_decision.cap_bytes;
+#if defined(__linux__) && defined(STRATA_USE_HIP)
+    if (!none && env_gib != 0) {
+        if (std::FILE* tf = std::fopen("/sys/module/ttm/parameters/pages_limit", "r")) {
+            unsigned long long pages = 0;
+            if (std::fscanf(tf, "%llu", &pages) == 1 && pages > 0 && pages < (1ull << 48)) {
+                const uint64_t ttm_cap = static_cast<uint64_t>(0.85 * static_cast<double>(pages) * 4096.0);
+                if (ttm_cap > 0 && (cap == 0 || ttm_cap < cap)) cap = ttm_cap;
+            }
+            std::fclose(tf);
+        }
     }
 #endif
     constexpr uint64_t kPage = 4096;
     std::map<uint64_t, uint64_t> done;   // registered [start, end), by start: ranges never overlap
     uint64_t total = 0;
     int refused = 0;
+    int alias_skipped = 0;
+    std::vector<void*> alias_held;   // #3431: rejected ranges, still registered until the next range registers (below)
+    const auto release_held = [&alias_held] {
+        for (void* h : alias_held) (void) pin_unregister(h);
+        alias_held.clear();
+        (void) cudaGetLastError();
+    };
     bool capped = false;
-    const bool none = arena_no_register();   // 153-igpu UMA mode: register no range at all; every byte is a locked "hole" below
     for (const auto& rg : ranges) {
         if (none) break;
         if (rg.second == 0 || rg.first >= bytes) continue;
@@ -1311,14 +1362,30 @@ PinnedArena::PinnedArena(uint64_t bytes, ByNeed, const std::vector<std::pair<uin
         if (it != done.end() && it->first < b) b = it->first;
         if (a >= b) continue;
         if (cap > 0 && total + (b - a) > cap) { capped = true; break; }
-        if (register_range(*this, (uint8_t*) base + a, b - a) != cudaSuccess) {
+        bool alias = false;
+        void* const p = (uint8_t*) base + a;
+        if (register_range(*this, p, b - a, &alias, true) != cudaSuccess) {
             (void) cudaGetLastError();
+            // #3431: a range whose GPU alias covers memory in use is not used (register_range says so).  The ranges here
+            // are independent and the gaps are locked as holes below, so the next ones are still registered; only the
+            // driver's own refusal ends the registration.  The HIP runtime gives the alias address of a range unregistered
+            // again to the next registration, so the rejected range stays registered until a later one registers: that
+            // one then gets an alias past it, not the same alias and the same rejection.  The held range is in no
+            // pin_ranges entry (its experts go through the stager); while it is held, a host pointer in the memory its
+            // alias covers would be taken for it (#3431), and this loop copies nothing.
+            if (alias) {
+                alias_held.push_back(p);
+                ++alias_skipped;
+                continue;
+            }
             refused = 1;
             break;
         }
+        release_held();
         done[a] = b;
         total += b - a;
     }
+    release_held();
     for (const auto& d : done) pin_ranges.emplace_back(d.first, d.second - d.first);
     registered_bytes = total;
     registered_slices = (int) pin_ranges.size();
@@ -1331,7 +1398,9 @@ PinnedArena::PinnedArena(uint64_t bytes, ByNeed, const std::vector<std::pair<uin
     }
     if (cur < bytes) { locked_ranges.emplace_back(cur, bytes - cur); hole_bytes += bytes - cur; }
     note = "pin by need: " + std::to_string(pin_ranges.size()) + " ranges registered (" + std::to_string(total >> 20) +
-           " MiB)" + (refused ? ", the driver refused the next one" : capped ? ", the cap was reached" : "") +
+           " MiB; " + cap_decision.note + ")" +
+           (refused ? ", the driver refused the next one" : capped ? ", the cap was reached" : "") +
+           (alias_skipped ? ", " + std::to_string(alias_skipped) + " left out by the #3431 alias check" : std::string()) +
            "; " + note;
     const char* env = std::getenv("STRATA_ARENA_LOCK");
     if (backing == PageBacking::LargePages) {   // #779: large pages cannot be paged out: nothing to lock

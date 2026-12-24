@@ -13,6 +13,7 @@
 #pragma once
 
 #include <algorithm>
+#include <cstddef>
 #include <cstdint>
 
 namespace strata::core {
@@ -61,6 +62,32 @@ inline KvGrowStart kv_grow_start(bool pools_elastic, bool cache_vmm, bool reside
 /// The cells one grow maps for a request that needs `cells`: whole steps of `step` cells, at most the context.
 inline int64_t kv_grow_target(int64_t cells, int64_t step, int64_t max_context) {
     return std::min<int64_t>(max_context, (cells + step - 1) / step * step);
+}
+
+struct KvColdCandidate {
+    float heat = 0.0f;
+    int32_t expert = -1;
+    int32_t slot = -1;
+    uint64_t slot_room = 0;
+};
+
+/// Pick the coldest candidate in `cold` (sorted hottest-first, so `cold[n - 1]` is coldest) that is strictly colder
+/// than `moving_heat` and has `slot_room >= need_bytes`. Scanning past smaller-layer tail slots avoids head-of-line
+/// blocking on mixed-quant / heterogeneous models where a single small `cold.back()` slot would otherwise force every
+/// subsequent hotter large-layer expert in `[kvg.lo, kvg.top)` to evict directly to RAM. Breaks exact-heat ties in
+/// favor of the tightest fitting slot. Returns `-1` if no candidate fits.
+inline int64_t kv_ensure_pick_cold_victim(const KvColdCandidate* cold, size_t n, float moving_heat,
+                                          uint64_t need_bytes) {
+    if (cold == nullptr || n == 0 || need_bytes == 0) return -1;
+    int64_t best = -1;
+    for (size_t k = n; k-- > 0;) {
+        if (!(cold[k].heat < moving_heat)) break;   // sorted hottest-first: earlier entries are >= moving_heat
+        if (best >= 0 && cold[k].heat > cold[(size_t) best].heat) break;   // strictly hotter than coldest fit
+        if (cold[k].slot_room >= need_bytes) {
+            if (best < 0 || cold[k].slot_room < cold[(size_t) best].slot_room) best = (int64_t) k;
+        }
+    }
+    return best;
 }
 
 /// Plans the contiguous unmapped slot band `[lo, top)` for one `kvg_ensure` growth step:

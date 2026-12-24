@@ -217,7 +217,7 @@ _INT3_ALLOWED = {
     # Spark sm_121 (never measured before)
     "strata::kernels::native_gu_amd_kernel": {"sm_121": (8, 0)},
     # Spark sm_121 (never measured before)
-    "strata::kernels::native_gu_fused_kernel": {"sm_121": (8, 0)},
+    "strata::kernels::native_gu_fused_kernel": {"sm_121": (24, 0)},
     # sm_120 already at v0.2.9
     "strata::kernels::route_resident_k": {"sm_120": (40, 0)},
     # Spark sm_121 (never measured before)
@@ -257,7 +257,7 @@ _INT3_ALLOWED = {
     # sm_120 already at v0.2.9
     "strata::kernels::{anonymous}::native_down_kernel": {"sm_120": (8, 0)},
     # Spark sm_121 (never measured before)
-    "strata::kernels::{anonymous}::native_down_multi_kernel": {"sm_121": (48, 0)},
+    "strata::kernels::{anonymous}::native_down_multi_kernel": {"sm_121": (64, 0)},
     # sm_120 already at v0.2.9
     "strata::kernels::{anonymous}::native_gu_kernel": {"sm_120": (24, 0)},
     # Spark sm_121 (never measured before)

@@ -372,7 +372,7 @@ __global__ void grouped_rmsnorm_kernel(const float* __restrict__ x, const float*
     const float* wr = w + (size_t) c * (size_t) n_embd;
     float* yr = out + base;
 
-    // NInfer #150 pattern: cache x and hoist w loads above block reduction barriers for n_embd <= 2048 (8 floats/thread at blockDim.x=256)
+    // Cache x and hoist w loads above block reduction barriers for n_embd <= 2048 (8 floats/thread at blockDim.x=256)
     if (blockDim.x <= 256 && n_embd <= 8 * (int) blockDim.x) {
         float xv[8];
         float wv[8];
