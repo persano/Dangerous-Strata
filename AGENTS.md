@@ -21,6 +21,9 @@ and speed dropped. Pre-merge state: branch `bleeding-edge-v0.2.36` (`81ab59681`)
 - When a change on bleeding-edge or a new, better config changes what the user should launch, check the
   launchers (`J:\Escritorio\IA\*.bat` and the `E:\strata-fork\scripts\Start-*.bat` they call: exe,
   config, port, env) and tell the user which need a change, or that none do.
+- Vision is part of the build: the user runs with it. Every rebuild and sync also builds `strata-vision.exe`
+  from this fork and the configs point to that build, never to an engine under `AppData\Local\Strata`.
+  (2026-12-24: the Qwen4 configs still ran the vision encoder of engine 0.1.74.)
 - Before pushing as done, A/B the live configs against the previous binary and check that the engine log
   says `DFlash2 drafter on`.
 - The user's current setups are Gaming-DPO and Full-DPO (Loop off, DPO, DFlash2). Benchmark those.
