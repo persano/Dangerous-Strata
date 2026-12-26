@@ -1782,24 +1782,37 @@ bool load_lora_adapters(const Options& o, const strata::core::ModelGeometry& g, 
                 (is_a ? pr.first : pr.second) = &t;
             }
             if (pairs.empty()) { err = path + ": no lora_a / lora_b tensors"; return false; }
+            auto stack_one = [&](LoraTarget target, int64_t l, int64_t n_in, int64_t n_out, int64_t r, float s,
+                                 const std::vector<float>& a, const std::vector<float>& b, const std::string& label) -> bool {
+                strata::kernels::LoraLayerHost& h = layers[slot_of(target, l)];
+                if (!h.stack(n_in, n_out, r, s, a, b)) {
+                    err = label + ": the summed rank is above " + std::to_string((long long) strata::kernels::kLoraMaxRank);
+                    return false;
+                }
+                return true;
+            };
+            auto slice_b_rows = [](const std::vector<float>& b, int64_t r, int64_t row0, int64_t rows) {
+                return std::vector<float>(b.begin() + (size_t) (row0 * r), b.begin() + (size_t) ((row0 + rows) * r));
+            };
             for (const auto& [base, pr] : pairs) {
                 if (pr.first == nullptr || pr.second == nullptr) { err = path + ": " + base + " lacks lora_a or lora_b"; return false; }
                 const strata::TensorInfo &ta = *pr.first, &tb = *pr.second;
-                if (base == "output.weight") {
-                    if (ta.shape.size() != 2 || tb.shape.size() != 2 || (int64_t) ta.shape[0] != N ||
-                        (int64_t) tb.shape[1] != g.n_vocab || ta.shape[1] != tb.shape[0] || ta.shape[1] == 0) {
-                        err = path + ": output.weight: lora_a must be [" + std::to_string((long long) N) + ", r] and lora_b [r, " +
-                              std::to_string((long long) g.n_vocab) + "]";
+                if (base == "output.weight" || base == "output_hc_down.weight" || base == "output_hc_up.weight") {
+                    LoraTarget tgt = LoraTarget::kHead;
+                    int64_t n_in = N, n_out = g.n_vocab;
+                    if (base == "output_hc_down.weight") { tgt = LoraTarget::kOutHcDown; n_in = g.hc * N; n_out = g.hc_lr; }
+                    else if (base == "output_hc_up.weight") { tgt = LoraTarget::kOutHcUp; n_in = g.hc_lr; n_out = g.hc * N; }
+                    if (ta.shape.size() != 2 || tb.shape.size() != 2 || (int64_t) ta.shape[0] != n_in ||
+                        (int64_t) tb.shape[1] != n_out || ta.shape[1] != tb.shape[0] || ta.shape[1] == 0) {
+                        err = path + ": " + base + ": lora_a must be [" + std::to_string((long long) n_in) + ", r] and lora_b [r, " +
+                              std::to_string((long long) n_out) + "]";
                         return false;
                     }
                     const int64_t r = (int64_t) ta.shape[1];
                     std::vector<float> a, b;
                     if (!f32_of(f, ta, a) || !f32_of(f, tb, b)) { err = path + ": " + err; return false; }
                     const float s = (float) (alpha != 0.0 ? scale * alpha / (double) r : scale);
-                    if (!layers[slot_of(LoraTarget::kHead, 0)].stack(N, g.n_vocab, r, s, a, b)) {
-                        err = base + ": the summed rank is above " + std::to_string((long long) strata::kernels::kLoraMaxRank);
-                        return false;
-                    }
+                    if (!stack_one(tgt, 0, n_in, n_out, r, s, a, b, base)) return false;
                     continue;
                 }
                 long l = -1;
@@ -1812,6 +1825,34 @@ bool load_lora_adapters(const Options& o, const strata::core::ModelGeometry& g, 
                 const bool qsa = strata::core::is_qsa_layer(g, l);
                 const std::string w = which;
                 const std::string want = qsa ? "attn_output" : "ssm_out";
+                if ((!qsa && w == "attn_qkv_gate") || w == "hc_attn_down_inject" || (!qsa && w == "ssm_beta_alpha")) {
+                    int64_t n_in = N, n_out1 = 0, n_out2 = 0;
+                    LoraTarget t1 = LoraTarget::kGdnQkv, t2 = LoraTarget::kGdnZ;
+                    if (w == "attn_qkv_gate") {
+                        n_in = N; n_out1 = g.ssm_conv_channels; n_out2 = g.ssm_value_dim;
+                        t1 = LoraTarget::kGdnQkv; t2 = LoraTarget::kGdnZ;
+                    } else if (w == "hc_attn_down_inject") {
+                        n_in = g.hc * N; n_out1 = g.hc_lr; n_out2 = g.hc;
+                        t1 = LoraTarget::kHcDown; t2 = LoraTarget::kHcInject;
+                    } else {
+                        n_in = N; n_out1 = g.ssm_v_heads; n_out2 = g.ssm_v_heads;
+                        t1 = LoraTarget::kGdnBeta; t2 = LoraTarget::kGdnAlpha;
+                    }
+                    const int64_t n_out = n_out1 + n_out2;
+                    if (ta.shape.size() != 2 || tb.shape.size() != 2 || (int64_t) ta.shape[0] != n_in ||
+                        (int64_t) tb.shape[1] != n_out || ta.shape[1] != tb.shape[0] || ta.shape[1] == 0) {
+                        err = path + ": " + base + ": lora_a must be [" + std::to_string((long long) n_in) + ", r] and lora_b [r, " +
+                              std::to_string((long long) n_out) + "]";
+                        return false;
+                    }
+                    const int64_t r = (int64_t) ta.shape[1];
+                    std::vector<float> a, b;
+                    if (!f32_of(f, ta, a) || !f32_of(f, tb, b)) { err = path + ": " + err; return false; }
+                    const float s = (float) (alpha != 0.0 ? scale * alpha / (double) r : scale);
+                    if (!stack_one(t1, l, n_in, n_out1, r, s, a, slice_b_rows(b, r, 0, n_out1), base)) return false;
+                    if (!stack_one(t2, l, n_in, n_out2, r, s, a, slice_b_rows(b, r, n_out1, n_out2), base)) return false;
+                    continue;
+                }
                 LoraTarget target = LoraTarget::kMixerOut;
                 int64_t n_in = qsa ? g.n_head * g.head_dim : g.ssm_value_dim, n_out = N;
                 if (qsa && w == "attn_q") {
@@ -1822,9 +1863,26 @@ bool load_lora_adapters(const Options& o, const strata::core::ModelGeometry& g, 
                     target = w == "attn_k" ? LoraTarget::kAttnK : LoraTarget::kAttnV;
                     n_in = N;
                     n_out = g.n_head_kv * g.head_dim;
+                } else if (!qsa && (w == "attn_qkv" || w == "attn_gate")) {
+                    target = w == "attn_qkv" ? LoraTarget::kGdnQkv : LoraTarget::kGdnZ;
+                    n_in = N;
+                    n_out = w == "attn_qkv" ? g.ssm_conv_channels : g.ssm_value_dim;
+                } else if (!qsa && (w == "ssm_beta" || w == "ssm_alpha")) {
+                    target = w == "ssm_beta" ? LoraTarget::kGdnBeta : LoraTarget::kGdnAlpha;
+                    n_in = N;
+                    n_out = g.ssm_v_heads;
+                } else if (w == "hc_attn_down" || w == "hc_attn_inject" || w == "hc_attn_up") {
+                    if (w == "hc_attn_down") { target = LoraTarget::kHcDown; n_in = g.hc * N; n_out = g.hc_lr; }
+                    else if (w == "hc_attn_inject") { target = LoraTarget::kHcInject; n_in = g.hc * N; n_out = g.hc; }
+                    else { target = LoraTarget::kHcUp; n_in = g.hc_lr; n_out = g.hc * N; }
+                } else if (w == "ffn_gate_shexp" || w == "ffn_up_shexp" || w == "ffn_down_shexp") {
+                    target = w == "ffn_gate_shexp" ? LoraTarget::kShGate : w == "ffn_up_shexp" ? LoraTarget::kShUp : LoraTarget::kShDown;
+                    n_in = w == "ffn_down_shexp" ? g.n_ff_shexp : N;
+                    n_out = w == "ffn_down_shexp" ? N : g.n_ff_shexp;
                 } else if (want != w) {
                     err = path + ": " + base + ": the engine adapts only blk." + std::to_string(l) + "." + want +
-                          (qsa ? ".weight, attn_q / attn_k / attn_v" : ".weight") + " and output.weight";
+                          (qsa ? ".weight, attn_q / attn_k / attn_v" : ".weight, attn_qkv / attn_gate / attn_qkv_gate / ssm_{beta,alpha} / ssm_beta_alpha") +
+                          ", hc_attn_{down,inject,up,down_inject}, ffn_{gate,up,down}_shexp and output{,_hc_down,_hc_up}.weight";
                     return false;
                 }
                 if (ta.shape.size() != 2 || tb.shape.size() != 2 || (int64_t) ta.shape[0] != n_in ||
@@ -1837,11 +1895,7 @@ bool load_lora_adapters(const Options& o, const strata::core::ModelGeometry& g, 
                 std::vector<float> a, b;
                 if (!f32_of(f, ta, a) || !f32_of(f, tb, b)) { err = path + ": " + err; return false; }
                 const float s = (float) (alpha != 0.0 ? scale * alpha / (double) r : scale);
-                strata::kernels::LoraLayerHost& h = layers[slot_of(target, l)];
-                if (!h.stack(n_in, n_out, r, s, a, b)) {
-                    err = base + ": the summed rank is above " + std::to_string((long long) strata::kernels::kLoraMaxRank);
-                    return false;
-                }
+                if (!stack_one(target, l, n_in, n_out, r, s, a, b, base)) return false;
             }
         } catch (const std::exception& e) {
             err = e.what();
@@ -1851,8 +1905,17 @@ bool load_lora_adapters(const Options& o, const strata::core::ModelGeometry& g, 
     int covered = 0;
     for (int64_t l = 0; l < L; ++l)
         covered += layers[slot_of(LoraTarget::kMixerOut, l)].rank > 0 || layers[slot_of(LoraTarget::kAttnQ, l)].rank > 0 ||
-                   layers[slot_of(LoraTarget::kAttnK, l)].rank > 0 || layers[slot_of(LoraTarget::kAttnV, l)].rank > 0;
-    const bool head = layers[slot_of(LoraTarget::kHead, 0)].rank > 0;
+                   layers[slot_of(LoraTarget::kAttnK, l)].rank > 0 || layers[slot_of(LoraTarget::kAttnV, l)].rank > 0 ||
+                   layers[slot_of(LoraTarget::kGdnQkv, l)].rank > 0 || layers[slot_of(LoraTarget::kGdnZ, l)].rank > 0 ||
+                   layers[slot_of(LoraTarget::kGdnBeta, l)].rank > 0 || layers[slot_of(LoraTarget::kGdnAlpha, l)].rank > 0 ||
+                   layers[slot_of(LoraTarget::kHcDown, l)].rank > 0 || layers[slot_of(LoraTarget::kHcInject, l)].rank > 0 ||
+                   layers[slot_of(LoraTarget::kHcUp, l)].rank > 0 || layers[slot_of(LoraTarget::kShGate, l)].rank > 0 ||
+                   layers[slot_of(LoraTarget::kShUp, l)].rank > 0 || layers[slot_of(LoraTarget::kShDown, l)].rank > 0;
+    const bool head = layers[slot_of(LoraTarget::kHead, 0)].rank > 0 ||
+                      layers[slot_of(LoraTarget::kOutHcDown, 0)].rank > 0 ||
+                      layers[slot_of(LoraTarget::kOutHcUp, 0)].rank > 0;
+    int total_slots = 0;
+    for (const auto& h : layers) total_slots += (h.rank > 0) ? 1 : 0;
     {
         strata::core::SessionIdentityBuilder b(0x4c4f5241ull);
         for (size_t l = 0; l < layers.size(); ++l) {
@@ -1869,8 +1932,8 @@ bool load_lora_adapters(const Options& o, const strata::core::ModelGeometry& g, 
     const uint64_t bytes = strata::kernels::lora_device_bytes(layers);
     if (!strata::kernels::lora_upload(layers, L, err)) return false;
     summary = std::to_string(covered + (head ? 1 : 0));
-    std::fprintf(stderr, "strata generate: LoRA: %zu file%s, %d layers adapted%s, %.1f MiB per device\n",
-                 o.lora_files.size(), o.lora_files.size() == 1 ? "" : "s", covered, head ? " + the output head" : "",
+    std::fprintf(stderr, "strata generate: LoRA: %zu file%s, %d layers adapted (%d slots)%s, %.1f MiB per device\n",
+                 o.lora_files.size(), o.lora_files.size() == 1 ? "" : "s", covered, total_slots, head ? " + the output head" : "",
                  (double) bytes / (1024.0 * 1024.0));
     return true;
 }

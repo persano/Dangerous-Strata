@@ -23,6 +23,7 @@
 #include "strata/workload_trace.hpp"
 #include "strata/core/emulate.hpp"
 #include "strata/kernels/fused_gr.hpp"
+#include "strata/kernels/lora.hpp"
 #ifdef STRATA_Q4S_BMG_AOT
 #include "strata/kernels/q4s_expert_sycl.hpp"
 #include <sycl/ext/oneapi/experimental/group_load_store.hpp>
@@ -5988,5 +5989,220 @@ void fused_gr_check() {
                                    "for the earlier ones)" : "");
 }
 
+namespace gr_lora {
+
+struct BatchArgs {
+    FusedGrArgs a[kFusedGrMaxT];
+    float* xn;
+    int T;
+};
+
+struct DevScratch {
+    float* lo = nullptr;
+    float* inj = nullptr;
+    float* up = nullptr;
+    bool ready = false;
+};
+static DevScratch g_scratch[64];
+static std::mutex g_mu;
+
+DevScratch& get_scratch(dpct::queue_ptr st) {
+    int dev = dpct::get_current_device_id();
+    if (dev < 0 || dev >= 64) dev = 0;
+    DevScratch& sc = g_scratch[dev];
+    if (!sc.ready) {
+        std::lock_guard<std::mutex> lk(g_mu);
+        if (!sc.ready) {
+            sc.lo = sycl::malloc_device<float>((size_t) kFusedGrMaxT * LR, *st);
+            sc.inj = sycl::malloc_device<float>((size_t) kFusedGrMaxT * HC, *st);
+            sc.up = sycl::malloc_device<float>((size_t) kFusedGrMaxT * D, *st);
+            sc.ready = (sc.lo != nullptr && sc.inj != nullptr && sc.up != nullptr);
+        }
+    }
+    return sc;
+}
+
+static inline float sigmoid_f(float x) {
+    return 1.0f / (1.0f + sycl::native::exp(-x));
+}
+
+static inline float f16_to_f32_bytes(const uint8_t* p) {
+    const uint16_t h = (uint16_t) p[0] | ((uint16_t) p[1] << 8);
+    return (float) sycl::bit_cast<sycl::half>(h);
+}
+
+static inline float bf16_to_f32_u16(uint16_t h) {
+    return sycl::bit_cast<float>((uint32_t) h << 16);
+}
+
+}  // namespace gr_lora
+
+void fused_gr_lora_ensure() {
+    gr_lora::DevScratch& sc = gr_lora::get_scratch(&dpct::get_in_order_queue());
+    if (!sc.ready) throw std::runtime_error("fused_gr_lora_ensure: scratch allocation failed");
+}
+
+bool fused_gr_read_lora(const FusedGrArgs* a, int n_tok, float* xn_scratch,
+                        int64_t slot_down, int64_t slot_inject, int64_t slot_up, void* stream) {
+    if (n_tok < 1) return false;
+    dpct::queue_ptr st = strata::q_of(stream);
+    gr_lora::DevScratch& sc = gr_lora::get_scratch(st);
+    if (!sc.ready) throw std::runtime_error("fused_gr_read_lora: scratch allocation failed");
+    auto exp_props = sycl::ext::oneapi::experimental::properties{sycl::ext::oneapi::experimental::use_root_sync};
+    for (int t0 = 0; t0 < n_tok; t0 += kFusedGrMaxT) {
+        const int T = n_tok - t0 < kFusedGrMaxT ? n_tok - t0 : kFusedGrMaxT;
+        gr_lora::BatchArgs m{};
+        for (int t = 0; t < T; ++t) m.a[t] = a[t0 + t];
+        m.xn = xn_scratch;
+        m.T = T;
+        // 1. norm (+ optional residual fold) -> xn_scratch [T, D]
+        st->submit([&](sycl::handler& cgh) {
+            sycl::local_accessor<float, 2> part(sycl::range<2>(WARPS, HC), cgh);
+            sycl::local_accessor<float, 1> s_rs(sycl::range<1>(HC), cgh);
+            cgh.parallel_for<dpct_kernel_name<class gr_lora_norm_k>>(
+                sycl::nd_range<3>(sycl::range(1, 1, (unsigned) T * THREADS), sycl::range(1, 1, THREADS)),
+                exp_props, [=](sycl::nd_item<3> item) [[sycl::reqd_sub_group_size(32)]] {
+                    const FusedGrArgs& ar = m.a[item.get_group(2)];
+                    float* xn = m.xn + (size_t) item.get_group(2) * D;
+                    const int tid = (int) item.get_local_id(2);
+                    const int lane = tid & 31, warp = tid >> 5;
+                    float gw[HC];
+                    for (int c = 0; c < HC; ++c) gw[c] = ar.apply ? 2.0f * gr_lora::sigmoid_f(ar.inj_prev[c] / (float) HC) : 0.0f;
+                    float ss[HC] = {};
+                    for (int i = tid; i < D; i += THREADS) {
+                        const int c = i / N, d = i - c * N;
+                        float r = ar.R[i];
+                        if (ar.apply) {
+                            r = sycl::fma(ar.bo_prev[d], gw[c], r);
+                            ar.R_out[i] = r;
+                        }
+                        ss[c] += r * r;
+                        xn[i] = r * ar.w_norm[i];
+                    }
+                    auto sg = item.get_sub_group();
+                    for (int c = 0; c < HC; ++c) {
+                        float v = ss[c];
+                        for (int o = 16; o > 0; o >>= 1) v += sycl::permute_group_by_xor(sg, v, o);
+                        if (lane == 0) part[warp][c] = v;
+                    }
+                    item.barrier(sycl::access::fence_space::local_space);
+                    if (tid < HC) {
+                        float s = 0.0f;
+                        for (int w = 0; w < WARPS; ++w) s += part[w][tid];
+                        s_rs[tid] = sycl::rsqrt(s / (float) N + ar.eps);
+                        ar.rs[tid] = s_rs[tid];
+                    }
+                    item.barrier(sycl::access::fence_space::local_space);
+                    for (int i = tid; i < D; i += THREADS) xn[i] *= s_rs[i / N];
+                });
+        });
+        // 2. down (and optional inject) GEMV -> sc.lo / sc.inj
+        auto launch_gemv = [&](const float* x_in, int n_in, int n_out,
+                               const uint16_t* w_bf16, const uint8_t* w_q8, const float* s_q8, float* y_out) {
+            const unsigned blks = (unsigned) ((n_out + WARPS - 1) / WARPS);
+            const int nb = n_in / 32;
+            const size_t q8_row_bytes = (size_t) nb * 34;
+            st->parallel_for<dpct_kernel_name<class gr_lora_gemv_k>>(
+                sycl::nd_range<3>(sycl::range(1, 1, blks * THREADS), sycl::range(1, 1, THREADS)),
+                exp_props, [=](sycl::nd_item<3> item) [[sycl::reqd_sub_group_size(32)]] {
+                    const int tid = (int) item.get_local_id(2);
+                    const int warp = tid >> 5, lane = tid & 31;
+                    const int row = (int) item.get_group(2) * WARPS + warp;
+                    if (row >= n_out) return;
+                    float acc[kFusedGrMaxT] = {};
+                    if (w_q8 != nullptr) {
+                        const uint8_t* rw = w_q8 + (size_t) row * q8_row_bytes;
+                        for (int b = lane; b < nb; b += 32) {
+                            const uint8_t* blk = rw + (size_t) b * 34;
+                            const float d = gr_lora::f16_to_f32_bytes(blk);
+                            const int8_t* qs = reinterpret_cast<const int8_t*>(blk + 2);
+                            const int col0 = b * 32;
+                            for (int t = 0; t < T; ++t) {
+                                const float* xt = x_in + (size_t) t * n_in + col0;
+                                float s = 0.0f;
+                                for (int i = 0; i < 32; ++i) s = sycl::fma((float) qs[i], xt[i], s);
+                                acc[t] = sycl::fma(d, s, acc[t]);
+                            }
+                        }
+                    } else if (s_q8 != nullptr) {
+                        const int8_t* rw = reinterpret_cast<const int8_t*>(w_bf16) + (size_t) row * n_in;
+                        const float* rs = s_q8 + (size_t) row * nb;
+                        for (int b = lane; b < nb; b += 32) {
+                            const float d = rs[b];
+                            const int col0 = b * 32;
+                            for (int t = 0; t < T; ++t) {
+                                const float* xt = x_in + (size_t) t * n_in + col0;
+                                float s = 0.0f;
+                                for (int i = 0; i < 32; ++i) s = sycl::fma((float) rw[col0 + i], xt[i], s);
+                                acc[t] = sycl::fma(d, s, acc[t]);
+                            }
+                        }
+                    } else {
+                        const uint16_t* rw = w_bf16 + (size_t) row * n_in;
+                        for (int j = lane; j < n_in; j += 32) {
+                            const float wv = gr_lora::bf16_to_f32_u16(rw[j]);
+                            for (int t = 0; t < T; ++t) acc[t] = sycl::fma(wv, x_in[(size_t) t * n_in + j], acc[t]);
+                        }
+                    }
+                    auto sg = item.get_sub_group();
+                    for (int t = 0; t < T; ++t) {
+                        float v = acc[t];
+                        for (int o = 16; o > 0; o >>= 1) v += sycl::permute_group_by_xor(sg, v, o);
+                        if (lane == 0) y_out[(size_t) t * n_out + row] = v;
+                    }
+                });
+        };
+        launch_gemv(xn_scratch, D, LR, m.a[0].w_down, m.a[0].q8_down, m.a[0].s_down, sc.lo);
+        const bool has_inj = (m.a[0].w_inject != nullptr || m.a[0].q8_inject != nullptr);
+        if (has_inj) launch_gemv(xn_scratch, D, HC, m.a[0].w_inject, m.a[0].q8_inject, nullptr, sc.inj);
+        // 3. LoRA for down + inject
+        LoraGroupItem grp[2] = {};
+        int n_grp = 0;
+        if (slot_down >= 0) grp[n_grp++] = {slot_down, sc.lo, LR};
+        if (has_inj && slot_inject >= 0) grp[n_grp++] = {slot_inject, sc.inj, HC};
+        if (n_grp > 0) lora_apply_group(grp, n_grp, xn_scratch, D, T, stream);
+        // 4. silu(lo / HC) -> a[t].lo (and copy inject_out)
+        float* lo_sc = sc.lo;
+        float* inj_sc = sc.inj;
+        st->parallel_for<dpct_kernel_name<class gr_lora_silu_k>>(
+            sycl::nd_range<3>(sycl::range(1, (unsigned) T, (unsigned) ((LR + 255) / 256) * 256), sycl::range(1, 1, 256)),
+            exp_props, [=](sycl::nd_item<3> item) {
+                const int t = (int) item.get_group(1);
+                const int i = (int) item.get_group(2) * 256 + (int) item.get_local_id(2);
+                if (i < LR) {
+                    const float x = lo_sc[(size_t) t * LR + i] / (float) HC;
+                    m.a[t].lo[i] = x / (1.0f + sycl::native::exp(-x));
+                }
+                if (has_inj && i < HC && m.a[t].inject_out != nullptr) {
+                    m.a[t].inject_out[i] = inj_sc[(size_t) t * HC + i];
+                }
+            });
+        const bool lo_contig = (T == 1) || (m.a[1].lo - m.a[0].lo == LR);
+        const float* lo_src = lo_contig ? m.a[0].lo : sc.lo;
+        if (!lo_contig) {
+            for (int t = 0; t < T; ++t)
+                st->memcpy(sc.lo + (size_t) t * LR, m.a[t].lo, (size_t) LR * sizeof(float));
+        }
+        // 5. up GEMV + LoRA -> sc.up [T, D]
+        launch_gemv(lo_src, LR, D, m.a[0].w_up, m.a[0].q8_up, m.a[0].s_up, sc.up);
+        if (slot_up >= 0) lora_apply(slot_up, lo_src, LR, T, sc.up, D, stream);
+        // 6. gate * mean_c -> m.a[t].mixed
+        float* up_sc = sc.up;
+        st->parallel_for<dpct_kernel_name<class gr_lora_gate_k>>(
+            sycl::nd_range<3>(sycl::range(1, (unsigned) T, (unsigned) ((N + 255) / 256) * 256), sycl::range(1, 1, 256)),
+            exp_props, [=](sycl::nd_item<3> item) {
+                const int t = (int) item.get_group(1);
+                const int d = (int) item.get_group(2) * 256 + (int) item.get_local_id(2);
+                if (d >= N) return;
+                float s = 0.0f;
+                for (int c = 0; c < HC; ++c) {
+                    const size_t idx = (size_t) t * D + (size_t) c * N + d;
+                    s += xn_scratch[idx] * gr_lora::sigmoid_f(up_sc[idx]);
+                }
+                m.a[t].mixed[d] = s / (float) HC;
+            });
+    }
+    return false;
+}
 
 }  // namespace strata::kernels
