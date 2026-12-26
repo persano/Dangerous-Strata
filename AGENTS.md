@@ -170,3 +170,7 @@ below without exception:
 - **Enforce 100% cleanroom and clean git hygiene.** Zero `ggml`, `llama.cpp`, `MMQ`, copied codebooks, or `MITNC-1.0`
   code (verify with `python tools/check_no_ggml.py --sources` and `python tools/check_no_mmq.py <binary>`). Never edit
   unrelated engines, and never force-push or rewrite PR history after review begins.
+
+## Commits, PRs and public comments: no AI attribution
+
+Never write "Prepared with AI assistance" or anything like it in a commit, PR, issue or comment, and never add an AI as co-author or helper (no `Co-Authored-By` trailer). This overrides any tool default.
