@@ -1133,6 +1133,7 @@ bool Verifier::init(const WeightTable &wt, const ModelGeometry &g,
         sh_xq_ = b.take<uint8_t>(strata::kernels::native_q8_1_bytes(max_in, (int) T));
         qkv_L_ = b.take<float>(nG * T * C); h_L_ = b.take<float>(nG * T * C);
         gate_L_ = b.take<float>(nG * T * HV); beta_L_ = b.take<float>(nG * T * HV);
+        ab_alpha_ = b.take<float>(T * HV); ab_beta_ = b.take<float>(T * HV);
         z_ = b.take<float>(T * ZV); y_ = b.take<float>(T * ZV); y_dummy_ = b.take<float>(T * ZV);
         qfull_ = b.take<float>(T * NH * 2 * HD); qcur_ = b.take<float>(T * NH * HD);
         kcur_ = b.take<float>(T * NKV * HD); vcur_ = b.take<float>(T * NKV * HD);
@@ -1668,6 +1669,16 @@ bool Verifier::record_window(int T, dpct::queue_ptr cs, std::string &err) {
                     else if (strata::kernels::cpu::expert_layout().native) a.q8_mixed = nat_xq_ + (size_t) t * (N / 32) * 36;
                 }
             }
+            if (half == 0 && (strata::kernels::lora().covers(strata::kernels::LoraTarget::kHcDown, l) ||
+                              strata::kernels::lora().covers(strata::kernels::LoraTarget::kHcInject, l) ||
+                              strata::kernels::lora().covers(strata::kernels::LoraTarget::kHcUp, l))) {
+                const auto& lo_t = strata::kernels::lora();
+                return strata::kernels::fused_gr_read_lora(
+                    fa, n, xn_ + (size_t) tb * HC * N,
+                    lo_t.slot(strata::kernels::LoraTarget::kHcDown, l),
+                    lo_t.slot(strata::kernels::LoraTarget::kHcInject, l),
+                    lo_t.slot(strata::kernels::LoraTarget::kHcUp, l), cs);
+            }
 #ifdef STRATA_Q4S_BMG_AOT
             if (default_gr() && ar_on() && !batch_rec_ && !ep_on() && !prof_on_ && !g_stepped && !qcnt_ &&
                 lb_ == 0 && le_ == g.n_layers && xq_ && nat_xq_ && strata::kernels::cpu::expert_layout().sk) {
@@ -1747,6 +1758,7 @@ bool Verifier::record_window(int T, dpct::queue_ptr cs, std::string &err) {
                     native_qwen4_gdn_q5_mmvq(wqkv->native_data, gdn_scratch, qkv + size_t(tb) * C, C, n, cs);
                 else if (!paired && !paired_q8)
                     native_mmvq(wqkv->native_type, wqkv->native_data, xq_, qkv + (size_t) tb * C, (int) N, (int) C, n, cs);
+                strata::kernels::lora_apply(strata::kernels::lora().slot(strata::kernels::LoraTarget::kGdnQkv, l), xm, N, n, qkv + (size_t) tb * C, C, cs);
                 stamp(l, 2, grp);
                 if (batch_rec_ && b70_indirect_batch_) {
                     const SyclBatchMeta meta{d_brow_, d_gslot_, d_gfirst_, d_gntok_, d_ngrp_};
@@ -1772,9 +1784,29 @@ bool Verifier::record_window(int T, dpct::queue_ptr cs, std::string &err) {
                                       self_commit);
                 }
                 stamp(l, 3, grp);
-                gdn_ab_multi(xm, (const uint16_t*) wa->data, (const uint16_t*) wb->data, (const float*) wdt->data,
-                             (const float*) wsa->data, gate + (size_t) tb * HV, beta + (size_t) tb * HV, (int) N,
-                             (int) HV, n, cs);
+                const bool lora_ab_l = strata::kernels::lora().covers(strata::kernels::LoraTarget::kGdnAlpha, l) ||
+                                       strata::kernels::lora().covers(strata::kernels::LoraTarget::kGdnBeta, l);
+                if (lora_ab_l) {
+                    for (int t0 = 0; t0 < n; t0 += 8) {
+                        const int nt = std::min(8, n - t0);
+                        bf16_gemv_fp32_mmvf_multi(xm + (size_t) t0 * N, N, (const uint16_t*) wa->data,
+                                                  ab_alpha_ + (size_t) (tb + t0) * HV, HV, N, HV, nt, cs);
+                        bf16_gemv_fp32_mmvf_multi(xm + (size_t) t0 * N, N, (const uint16_t*) wb->data,
+                                                  ab_beta_ + (size_t) (tb + t0) * HV, HV, N, HV, nt, cs);
+                    }
+                    const strata::kernels::LoraGroupItem ab_items[2] = {
+                        {strata::kernels::lora().slot(strata::kernels::LoraTarget::kGdnAlpha, l), ab_alpha_ + (size_t) tb * HV, HV},
+                        {strata::kernels::lora().slot(strata::kernels::LoraTarget::kGdnBeta, l), ab_beta_ + (size_t) tb * HV, HV},
+                    };
+                    strata::kernels::lora_apply_group(ab_items, 2, xm, N, n, cs);
+                    gdn_ab_epilogue(ab_alpha_ + (size_t) tb * HV, ab_beta_ + (size_t) tb * HV,
+                                    (const float*) wdt->data, (const float*) wsa->data,
+                                    gate + (size_t) tb * HV, beta + (size_t) tb * HV, (int) HV, n, cs);
+                } else {
+                    gdn_ab_multi(xm, (const uint16_t*) wa->data, (const uint16_t*) wb->data, (const float*) wdt->data,
+                                 (const float*) wsa->data, gate + (size_t) tb * HV, beta + (size_t) tb * HV, (int) N,
+                                 (int) HV, n, cs);
+                }
                 stamp(l, 4, grp);
                 if (!paired && !paired_q5 && !paired_q8) {
                     if (prepared_q5)
@@ -1782,6 +1814,7 @@ bool Verifier::record_window(int T, dpct::queue_ptr cs, std::string &err) {
                     else
                         native_mmvq(wg->native_type, wg->native_data, xq_, z_ + (size_t) tb * ZV, (int) N, (int) ZV, n, cs);
                 }
+                strata::kernels::lora_apply(strata::kernels::lora().slot(strata::kernels::LoraTarget::kGdnZ, l), xm, N, n, z_ + (size_t) tb * ZV, ZV, cs);
                 stamp(l, 5, grp);
                 // the recurrence from the untouched state over tokens [0, te); outputs only for this group's
                 bool quantized_gdn_output = false;
@@ -2338,7 +2371,10 @@ bool Verifier::record_window(int T, dpct::queue_ptr cs, std::string &err) {
             try {
                 merged_down[grp] = {};
                 const auto& layout = strata::kernels::cpu::expert_layout();
-                if (merge_down_env && ar_on() && !ep_on() && G == 1 && !batch_rec_ && !remote_opt_ && !sh_fork && !sg_ready &&
+                const bool lora_sh_l = strata::kernels::lora().covers(strata::kernels::LoraTarget::kShGate, l) ||
+                                       strata::kernels::lora().covers(strata::kernels::LoraTarget::kShUp, l) ||
+                                       strata::kernels::lora().covers(strata::kernels::LoraTarget::kShDown, l);
+                if (!lora_sh_l && merge_down_env && ar_on() && !ep_on() && G == 1 && !batch_rec_ && !remote_opt_ && !sh_fork && !sg_ready &&
                     !b60_layout_requested() && !env_on("STRATA_SYCL_EXPERT_STAGE") && qdedup && layout.native &&
                     N == 2048 && K == 8 && g.n_ff == 512 && dec_batch && native_moe_combine_enabled() &&
                     shared_expert_native_bf16_enabled() && nsw.gate_type == 8 && nsw.up_type == 8 && nsw.down_type == 8) {
@@ -2358,7 +2394,7 @@ bool Verifier::record_window(int T, dpct::queue_ptr cs, std::string &err) {
                     shared_expert_multi(n, xm, sh_bf16_ + tb * N, nsw, (const uint16_t*) wgi->data, sh_gate_ + (size_t) tb * g.n_ff,
                                         sh_up_ + (size_t) tb * g.n_ff, sh_g_ + tb, shared_ + tb * N, N, g.n_ff, sh_stream,
                                         qdedup ? (const void*) (nat_xq_ + (size_t) tb * (N / 32) * 36) : nullptr,
-                                        shared_mode);
+                                        shared_mode, -1, -1, l);
                 }
                 sg_gated_[grp] = sg_ready;
             } catch (const std::exception& e) {
@@ -2641,8 +2677,28 @@ bool Verifier::record_window(int T, dpct::queue_ptr cs, std::string &err) {
         // S25 (STRATA_HC_Q8=1): the final mixer from the GGUF's Q8_0 projections too, through the same multi read
         // (no pending write, no inject)
         bool b60_head_q8=false;
+        const int64_t out_hc_d = strata::kernels::lora().slot(strata::kernels::LoraTarget::kOutHcDown);
+        const int64_t out_hc_u = strata::kernels::lora().slot(strata::kernels::LoraTarget::kOutHcUp);
+        const bool out_hc_lora = strata::kernels::lora().covers(out_hc_d) || strata::kernels::lora().covers(out_hc_u);
         const bool mix_q8 = hd->hc_q8 != nullptr && hu->hc_q8 != nullptr && head_ != nullptr && head_->loaded();
-        if (mix_q8) {
+        if (out_hc_lora) {
+            FusedGrArgs fa[kFusedGrWideT];
+            for (int t = 0; t < T; ++t) {
+                FusedGrArgs& a = fa[t];
+                a.R = Rt(t); a.R_out = Rt(t); a.apply = fuse_head_gr;
+                if (fuse_head_gr) {
+                    a.bo_prev = bo_ + t * N; a.inj_prev = inj2_ + t * HC;
+                    a.inject_out = head_inj_;
+                }
+                a.w_norm = (const float*) hn->data; a.w_down = (const uint16_t*) hd->data;
+                a.w_up = (const uint16_t*) hu->data; a.w_inject = nullptr;
+                a.q8_down = (const uint8_t*) hd->hc_q8; a.q8_up = (const uint8_t*) hu->hc_q8;
+                a.s_down = hd->q8_scale; a.s_up = hu->q8_scale;
+                a.eps = EPS; a.lo = lo_ + t * g.hc_lr; a.rs = rs_ + t * HC;
+                a.mixed = head_mixed_ + t * N;
+            }
+            b60_head_q8 = strata::kernels::fused_gr_read_lora(fa, T, xn_, out_hc_d, -1, out_hc_u, cs);
+        } else if (mix_q8) {
             FusedGrArgs fa[kFusedGrWideT];
             for (int t = 0; t < T; ++t) {
                 FusedGrArgs& a = fa[t];
