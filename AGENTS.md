@@ -56,6 +56,15 @@ Strata has three parts:
   `START-HERE.bat` or `setup.sh`, is setup from a source checkout, for developers. The release paths are the
   installer and `strata launch`.
 
+## FORK RULE: an offline adapter merge is not valid until the written weights are checked
+
+The 2026-12-21 `kvlink_glue_dpo` merge ran "OK" but the adapter was not in the trunk: its delta (~1e-4 of the
+weight) is below Q8_0 / Q6_K rounding, so only requantization noise was written (cosine ~0.01 with the adapter),
+and days of "DPO" results measured that noise. Before using or benchmarking a merged file:
+- compare `dequantize(merged) - dequantize(source)` with `scale * alpha/rank * B@A` per tensor (cosine near 1);
+- if it does not match, do not use the merge; apply the adapter at runtime with `--lora-scaled FILE:SCALE`;
+- one run per arm is not evidence of better quality: the same "DPO" config scored 2.5/10 and 9.5/10.
+
 ## Installing Strata for a user
 
 Follow **[docs/AI_SETUP.md](docs/AI_SETUP.md)**. For a user who wants the desktop app, send them to the installer
