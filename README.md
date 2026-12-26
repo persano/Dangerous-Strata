@@ -25,7 +25,7 @@
 
 ## Latest Results (2026-12-23, engine `0.1.93` / app `v0.2.41` `bleeding-edge`)
 
-RTX 3090 (250 W), Qwen4-35B-A3B `UD-IQ3_XXS` with DPO-0.35 merged, Loop OFF + DFlash2. Previous build (engine `0.1.85`) against this one, same configs, two runs per arm.
+RTX 3090 (250 W), Qwen4-35B-A3B `UD-IQ3_XXS` (`trunk40-dpo-035.gguf`, later found to be stock + requantization noise — cosine `~0.01` with adapter; DPO delta was below Q8_0/Q6_K rounding), Loop OFF + DFlash2. Previous build (engine `0.1.85`) against this one, same configs, two runs per arm.
 
 | Workload | Gaming (64K, 9 GB free) | Full (256K) |
 | :--- | :---: | :---: |
