@@ -43,6 +43,9 @@ struct NcxVision {
     bool allow_tf32 = false;
 
     bool load(const std::string& vision_pack, bool use_gpu, std::string& err);
+    void unload();  // frees every GPU buffer; load() brings the encoder back
+    // NCX_VISION_ONDEMAND: non-empty = the server loads this pack only while it encodes new pictures
+    std::string ondemand_pack;
     // rgb_chw_normalized: [3, h, w] float, already normalised; h, w multiples of 28.
     // out_bf16: n_tokens*3072 bf16 bit patterns; grid_h = h/28, grid_w = w/28 (merged grid).
     bool encode(const float* rgb_chw_normalized, int h, int w, std::vector<uint16_t>& out_bf16, int& grid_h, int& grid_w,
