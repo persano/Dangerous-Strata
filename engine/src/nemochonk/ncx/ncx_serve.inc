@@ -773,19 +773,7 @@ static int run_serve_ncx(Engine& e, int tmax, bool prefix_cache, int max_ckpts, 
             size_t max_borrow_need = 0;
             bool bad = false;
             std::string verr;
-            // On-demand encoder: the pool lends VRAM, gets it back (and the encoder is freed) when this block ends.
-            struct VisionLoan {
-                Engine& e;
-                NcxVision& v;
-                size_t mapped = 0;
-                bool on = false;
-                ~VisionLoan() {
-                    if (!on) return;
-                    v.unload();
-                    e.restore_hot_pool_after_kv(mapped);
-                }
-            };
-            std::unique_ptr<VisionLoan> loan;
+            bool opened = false;  // on-demand encoder: the pack stays mapped only while this request encodes
             try {
             for (size_t idx = 0; idx < n_req_new; ++idx) {
                 const size_t k = img_skip + idx;
@@ -800,14 +788,10 @@ static int run_serve_ncx(Engine& e, int tmax, bool prefix_cache, int max_ckpts, 
                     }
                 }
                 if (pi.hit) continue;
-                if (!vis->ondemand_pack.empty() && !loan) {
-                    // shortcut: fixed loan (1.68 GiB weights + activations up to the 1540 px cap); derive it from the pack if the cap grows
-                    const double t_load = now_s();
-                    loan.reset(new VisionLoan{e, *vis, e.pool_arena.mapped_bytes(), true});
-                    e.shrink_hot_pool_for_kv((size_t)(3.0 * 1073741824.0));
+                if (!vis->ondemand_pack.empty() && !opened) {
                     std::string lerr;
-                    if (!vis->load(vis->ondemand_pack, true, lerr)) { std::printf("ERR image_failed %s\n", lerr.c_str()); bad = true; break; }
-                    std::fprintf(stderr, "[ncx] vision encoder loaded on demand (%.1fs)\n", now_s() - t_load);
+                    if (!vis->open(vis->ondemand_pack, lerr)) { std::printf("ERR image_failed %s\n", lerr.c_str()); bad = true; break; }
+                    opened = true;
                 }
                 if (!ncx_load_image_rgb(image_paths[k], 0, 0, pi.chw, &pi.ih, &pi.iw)) {
                     std::printf("ERR image_failed load_failed\n"); bad = true; break;
@@ -856,6 +840,7 @@ static int run_serve_ncx(Engine& e, int tmax, bool prefix_cache, int max_ckpts, 
             }
             } catch (const std::exception& ex) { std::printf("ERR image_failed %s\n", ex.what()); bad = true; }
             if (d_vis_arena) e.restore_vision_arena(vis_ev);
+            if (opened) { vis->unload(); ncx_trim_working_set(); }  // the streamed weight pages must not count as used RAM
             if (bad) { std::fflush(stdout); continue; }
             std::vector<uint16_t> all;
             size_t total_new = 0;

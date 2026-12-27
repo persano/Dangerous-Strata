@@ -715,7 +715,7 @@ NcxVision::NcxVision() {}
 NcxVision::~NcxVision() {}
 void NcxVision::unload() { impl.reset(); }
 
-bool NcxVision::load(const std::string& vision_pack, bool use_gpu, std::string& err) {
+bool NcxVision::open(const std::string& vision_pack, std::string& err) {
     err.clear();
     impl.reset(new NcxVisionImpl());
     if (!impl->pk.open(vision_pack, err)) { impl.reset(); return false; }
@@ -723,6 +723,11 @@ bool NcxVision::load(const std::string& vision_pack, bool use_gpu, std::string& 
         err = "not a Vision pack (no vision_encoder.patch_conv.weight): " + vision_pack;
         impl.reset(); return false;
     }
+    return true;
+}
+
+bool NcxVision::load(const std::string& vision_pack, bool use_gpu, std::string& err) {
+    if (!open(vision_pack, err)) return false;
     impl->gpu = use_gpu;
     if (use_gpu) {
         impl->g.reset(new GpuVision());
@@ -763,7 +768,7 @@ bool NcxVision::encode_borrowed(const float* chw, int h, int w, void* d_arena, s
 
 bool NcxVision::encode(const float* chw, int h, int w, std::vector<uint16_t>& out, int& grid_h, int& grid_w, std::string& err) {
     err.clear();
-    if (!impl) {
+    if (!impl || (!impl->g && !impl->c)) {
         err = "vision encoder not loaded";
         return false;
     }
@@ -781,7 +786,7 @@ size_t NcxVision::vram_bytes() const {
 }
 size_t NcxVision::ram_bytes() const {
     if (!impl) return 0;
-    return impl->gpu ? 0 : impl->c->ram_bytes();
+    return impl->c ? impl->c->ram_bytes() : 0;
 }
 bool NcxVision::on_gpu() const { return impl && impl->gpu; }
 
