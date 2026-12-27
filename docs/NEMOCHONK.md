@@ -120,6 +120,17 @@ In Peer-Direct the primary card runs every dense layer, holds the KV cache, take
 | Thunderbolt card first, `--peer-auto 1` (swapped) | 911-1,395 / 1,728-1,739 | 103.6-119.2 |
 | M.2 card | 902-1,417 / 1,723-1,738 | 104.3-123.0 |
 
+### 4. Strata config: images on one 24 GiB card (fork)
+
+All off or unchanged unless set in the NemoChonk config:
+
+| Setting | Effect |
+|---|---|
+| `"nemochonk_vision_device": "gpu"` + `env.NCX_VISION_ONDEMAND = "1"` | The vision encoder borrows expert-cache VRAM while a picture is read and gives it back, instead of staying loaded |
+| `"nemochonk_image_max_side": 1024` | Caps the longer side of a picture before it is encoded (`0`: off) |
+| `env.NCX_RAM_KEEP_GIB` | Free RAM the pageable expert tier leaves to the system; the conversation cache is added on top |
+| `env.NCX_IMG_PP = "0"` | Turns off the fast prefill on picture turns (#10758). With it on, a greedy answer about several pictures can differ in wording from the engine without it |
+
 ---
 
 ## Verification & Quality Gates
