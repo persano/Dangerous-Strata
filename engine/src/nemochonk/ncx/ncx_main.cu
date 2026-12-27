@@ -842,8 +842,8 @@ struct Engine {
     double peer_share0 = -1, vram_cap1_gib = 0;
     void setup_experts_peer();
     bool ensure_kv_for(int tokens);
-    void shrink_hot_pool_for_kv(size_t want_free);
-    void restore_hot_pool_after_kv();
+    void shrink_hot_pool_for_kv(size_t want_free);  // also the on-demand vision loan
+    void restore_hot_pool_after_kv(size_t target = SIZE_MAX);  // target: mapped pool bytes to grow back to
     int cpu_threads = -1, cpu_admit = 3;
     double link_gbs = 0;  // measured pinned H2D bandwidth at load (CPU-expert policy, nc-vast)
     double cpu_calib_ratio = std::getenv("NCX_CPU_CALIB_RATIO") ? std::atof(std::getenv("NCX_CPU_CALIB_RATIO")) : 1.0;
@@ -3351,9 +3351,9 @@ void Engine::shrink_hot_pool_for_kv(size_t want_free) {
     }
 }
 
-void Engine::restore_hot_pool_after_kv() {
+void Engine::restore_hot_pool_after_kv(size_t target) {
     if (!pool_elastic || tier.nhot_active >= tier.nhot) return;
-    const size_t mapped = pool_arena.grow_to(pool_arena.reserved_bytes());
+    const size_t mapped = pool_arena.grow_to(std::min(target, pool_arena.reserved_bytes()));
     int nh = tier.nhot_active;
     while (nh < tier.nhot && tier.slot_off[(size_t)nh] + tier.slot_cap[(size_t)nh] <= mapped) ++nh;
     if (nh > tier.nhot_active) {
@@ -5931,7 +5931,12 @@ int main(int argc, char** argv) {
         cudaMemGetInfo(&fb, &tb);
         const double budget = (vram_cap > 0 ? std::min(vram_cap, tb / 1073741824.0) : tb / 1073741824.0);
         vision_gpu = vision_mode == "gpu" || (vision_mode == "auto" && budget >= 22.0);
-        if (!vision_pack.empty() && (cmd == "serve" || cmd == "image")) {
+        const char* od = std::getenv("NCX_VISION_ONDEMAND");
+        // borrowing needs the shrinkable (elastic) expert pool; without it the encoder stays resident as before
+        if (od && std::atoi(od) != 0 && cmd == "serve" && !vision_pack.empty() && vision_gpu && want_elastic_kv_budget(budget, ctx)) {
+            vision_enc.ondemand_pack = vision_pack;
+            std::fprintf(stderr, "[ncx] vision encoder on demand: borrows VRAM from the expert pool while it encodes\n");
+        } else if (!vision_pack.empty() && (cmd == "serve" || cmd == "image")) {
             // PR #10403: load vision before e.load() so setup_experts() sizes the pool against its real GPU footprint.
             std::string verr;
             size_t vf0 = 0, vt0 = 0, vf1 = 0, vt1 = 0;

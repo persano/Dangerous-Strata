@@ -763,6 +763,32 @@ static int run_serve_ncx(Engine& e, int tmax, bool prefix_cache, int max_ckpts, 
             std::vector<uint16_t> all;
             size_t total_new = 0;
             bool bad = false;
+            // On-demand encoder: the pool lends VRAM, gets it back (and the encoder is freed) when this block ends.
+            struct VisionLoan {
+                Engine& e;
+                NcxVision& v;
+                size_t mapped = 0;
+                bool on = false;
+                ~VisionLoan() {
+                    if (!on) return;
+                    v.unload();
+                    e.restore_hot_pool_after_kv(mapped);
+                }
+            };
+            std::unique_ptr<VisionLoan> loan;
+            if (!vis->ondemand_pack.empty() && img_skip < image_paths.size()) {
+                // shortcut: fixed loan (1.68 GiB weights + activations up to the 1540 px cap); derive it from the pack if the cap grows
+                const double t_load = now_s();
+                loan.reset(new VisionLoan{e, *vis, e.pool_arena.mapped_bytes(), true});
+                e.shrink_hot_pool_for_kv((size_t)(3.0 * 1073741824.0));
+                std::string lerr;
+                if (!vis->load(vis->ondemand_pack, true, lerr)) {
+                    std::printf("ERR image_failed %s\n", lerr.c_str());
+                    std::fflush(stdout);
+                    continue;
+                }
+                std::fprintf(stderr, "[ncx] vision encoder loaded on demand (%.1fs)\n", now_s() - t_load);
+            }
             for (size_t k = img_skip; k < image_paths.size(); ++k) {
                 std::vector<float> chw;
                 int ih = 0, iw = 0, gh = 0, gw = 0;

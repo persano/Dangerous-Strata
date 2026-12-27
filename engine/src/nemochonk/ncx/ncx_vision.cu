@@ -468,6 +468,7 @@ struct NcxVisionImpl {
 
 NcxVision::NcxVision() {}
 NcxVision::~NcxVision() {}
+void NcxVision::unload() { impl.reset(); }
 
 bool NcxVision::load(const std::string& vision_pack, bool use_gpu, std::string& err) {
     err.clear();
