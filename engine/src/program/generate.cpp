@@ -34838,7 +34838,8 @@ int main(int argc, char** argv) {
                 }
                 bool srv_round_tree = false;
 #if defined(STRATA_HAVE_DFLASH2)
-                if (srv_ubtree_req && srv_have_tree && !req_mask && !first_window && !merged && (!from_sfx || !dfr_lookup) && !gated_proposal &&
+                if (srv_ubtree_req && srv_have_tree && !req_mask && !first_window && !merged && (!from_sfx || !dfr_lookup) &&
+                    !(from_sfx && T > S_mtp) && !gated_proposal &&   // a lookup window wider than the tree can be keeps its own rows
                     chain_n == 0 && !win_forced && srv_tree16.tok[0] == x) {
                     const bool tree16_on = srv_mtp_tree || df2.tree16_mode();
                     const int max_t_tree = tree16_on ? strata::spec::TreePlan16::kMaxT : strata::spec::TreePlan::kMaxT;
