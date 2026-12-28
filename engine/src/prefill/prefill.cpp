@@ -130,6 +130,7 @@
 #include "strata/prefill/routed_stream.hpp"
 #include "strata/core/peer_experts.hpp"
 #include "strata/core/expert_nibble.hpp"
+#include "strata/core/expert_stile.hpp"
 #include "strata/core/sm120_series.hpp"
 
 namespace strata::kernels {   // the P100 class rule's entry point (iq_kernels.cu; Metal: stubs_i8.cpp); declared here so that no kernel object's header changes
@@ -2131,6 +2132,22 @@ Prefill::~Prefill() {
     release();
 }
 
+namespace {
+// STRATA_EXPERT_STILE: a blob in tiles reaches the fused kernels with bit 1 of its address set (slots are 256-aligned)
+template <class B> const B& stile_tag(B& b) {
+    if (core::stile::cache != nullptr)
+        for (int e = b.e0; e < b.e1; ++e)
+            if (core::stile::tiled(b.blob[e - b.e0])) {
+                if constexpr (!std::is_same_v<B, fused::Batch>) {
+                    std::fprintf(stderr, "prefill: STRATA_EXPERT_STILE: the wide fused kernels have no reader for tiles\n");
+                    std::exit(1);
+                }
+                b.blob[e - b.e0] += 2;
+            }
+    return b;
+}
+}  // namespace
+
 bool Prefill::reserve_taps(const std::vector<int>& layers, int64_t cap_rows, int64_t n_embd, std::string& err, bool block_input) {
 #if defined(STRATA_HAVE_DFLASH2)
     tap_layers_ = layers;
@@ -2942,6 +2959,7 @@ void warm_gemm_libraries(int device) {
 bool Prefill::init(const core::WeightTable& wt, const core::ModelGeometry& g, core::SessionState& ss,
                    core::ExpertSource* src, const core::ExpertCache* cache, const int32_t* host_res, int64_t chunk,
                    void* stream, std::string& err, void* borrow, uint64_t borrow_bytes, bool borrow_spill) {
+    if (borrow != nullptr) core::stile::lend(borrow, borrow_bytes);   // STRATA_EXPERT_STILE
     Impl& m = *impl_;
     int64_t tr_last = pf_alloc_trace() ? pf_free_mib() : 0;
     pf_mark("init: start (chunk, then the sign tables)", tr_last);
@@ -3662,6 +3680,7 @@ uint64_t Prefill::prepare_residency(int64_t chunk,execution::ExecutionBudget bud
 }
 
 bool Prefill::relayout(int64_t chunk, void* borrow, uint64_t borrow_bytes, std::string& err, int64_t tail) {
+    core::stile::lend(borrow, borrow_bytes);   // STRATA_EXPERT_STILE
     Impl& m = *impl_;
     m.tail_req = tail;   // read by carve (a failure leaves the layout unusable as before; the caller ends the request)
     if (m.borrow_spill) {
@@ -7778,10 +7797,10 @@ bool Prefill::run_impl(const int64_t* tokens, int64_t n, int64_t pos0, std::stri
                                 if (wb) {
                                     wb->e0 = b.e0;
                                     wb->e1 = b.e1;
-                                    fused::experts_native(*wb, ng, (int) m.g->n_expert, T * K, m.GU, m.Xq, m.src_dev,
+                                    fused::experts_native(stile_tag(*wb), ng, (int) m.g->n_expert, T * K, m.GU, m.Xq, m.src_dev,
                                                           m.H, m.Dm, m.cs);
                                 } else {
-                                    fused::experts_native(b, ng, (int) m.g->n_expert, T * K, m.GU, m.Xq, m.src_dev, m.H,
+                                    fused::experts_native(stile_tag(b), ng, (int) m.g->n_expert, T * K, m.GU, m.Xq, m.src_dev, m.H,
                                                           m.Dm, m.cs);
                                 }
                                 dm16_used = fused::dm_f16_used();
@@ -8577,6 +8596,8 @@ bool Prefill::run_impl(const int64_t* tokens, int64_t n, int64_t pos0, std::stri
                         // the routed experts' input: `mixed`, or (APR) its rotated copy, which the peer / the layer
                         // split's helper also take (one rotation for both cards; `mixed` itself feeds the shared expert)
                         const float* xsrc = m.mixed;
+                        // STRATA_EXPERT_STILE: only the fused kernels read tiles
+                        if (!fused_l && !fz_staged && core::stile::on(l) && !core::stile::want(false, err)) return false;
                         constexpr int kTypeNvfp4Staged = (int) strata::quant::Type::NVFP4;
                         const bool fz_fp4 = fz_staged && mmq_gt == kTypeNvfp4Staged && mmq_dt == kTypeNvfp4Staged && fp4_tc::wanted();
                         const bool fz_fp8 = !fz_fp4 && fz_staged && fp8_supported;
@@ -9558,7 +9579,7 @@ bool Prefill::run_impl(const int64_t* tokens, int64_t n, int64_t pos0, std::stri
                                 // the layer's tables (group_bounds, before the walk) and rows: the batch's experts are local indices of them
                                 if (fz_fp4) fp4_tc::experts(fz_b, fz_geom, (int) order.size(), T * K, m.GU, m.Xq, m.src_dev, m.H, m.Dm, m.cs);
                                 else if (fz_fp8) fp8_mxf_tc::experts(fz_b, fz_geom, (int) order.size(), T * K, m.GU, m.Xq, m.src_dev, m.H, m.Dm, m.cs);
-                                else fused::experts_native(fz_b, fz_geom, (int) order.size(), T * K, m.GU, m.Xq, m.src_dev, m.H, m.Dm, m.cs);
+                                else fused::experts_native(stile_tag(fz_b), fz_geom, (int) order.size(), T * K, m.GU, m.Xq, m.src_dev, m.H, m.Dm, m.cs);
                                 fused::p1a_input(nullptr, 0);
                                 if (gg_nslots > 0) {   // the batch's staged blobs are read: one event releases their slots
                                     const int rel = gg_slots[gg_nslots - 1];
@@ -12074,9 +12095,9 @@ bool Prefill::run_suffix_batch(const std::vector<Seg>& segs, std::string& err) {
                     fused::p1a_input(nullptr, 0);
                     if (wb) {
                         wb->e0 = b.e0; wb->e1 = b.e1;
-                        fused::experts_native(*wb, ng, (int) NE, T_tot * K, m.GU, m.Xq, m.src_dev, m.H, m.Dm, cs);
+                        fused::experts_native(stile_tag(*wb), ng, (int) NE, T_tot * K, m.GU, m.Xq, m.src_dev, m.H, m.Dm, cs);
                     } else {
-                        fused::experts_native(b, ng, (int) NE, T_tot * K, m.GU, m.Xq, m.src_dev, m.H, m.Dm, cs);
+                        fused::experts_native(stile_tag(b), ng, (int) NE, T_tot * K, m.GU, m.Xq, m.src_dev, m.H, m.Dm, cs);
                     }
                 }
                 for (int si = 0; si < n_staged; ++si) {
@@ -12604,6 +12625,7 @@ bool Prefill::lm_run(const std::vector<Seg>& segs, int depth, const std::vector<
         const uint8_t* fz_blob[MMQ_GROUP] = {};
         int fz_rel[MMQ_GROUP] = {};
         int fz_nrel = 0, fz_wait = -1;
+        if (!fz_l && core::stile::on(l) && !core::stile::want(false, err)) return false;   // STRATA_EXPERT_STILE: only the fused kernels read tiles
         fused::NativeGeom fz_geom{};
         bool lm_fp4 = false;
         bool lm_fp8 = false;
@@ -12761,7 +12783,7 @@ bool Prefill::lm_run(const std::vector<Seg>& segs, int depth, const std::vector<
                 fused::p1a_input(lb.mixed_h, m.H_bytes);
                 if (lm_fp4) fp4_tc::experts(fb, fz_geom, ngx, gp.nr, m.GU, lb.xa, d_row_tok + gp.r0, m.H, m.Dm, cs);
                 else if (lm_fp8) fp8_mxf_tc::experts(fb, fz_geom, ngx, gp.nr, m.GU, lb.xa, d_row_tok + gp.r0, m.H, m.Dm, cs);
-                else fused::experts_native(fb, fz_geom, ngx, gp.nr, m.GU, lb.xa, d_row_tok + gp.r0, m.H, m.Dm, cs);
+                else fused::experts_native(stile_tag(fb), fz_geom, ngx, gp.nr, m.GU, lb.xa, d_row_tok + gp.r0, m.H, m.Dm, cs);
                 fused::p1a_input(nullptr, 0);
                 if (fz_nrel > 0) {   // the group's staged blobs are read: one event releases their slots
                     const int rel = fz_rel[fz_nrel - 1];

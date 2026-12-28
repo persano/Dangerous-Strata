@@ -81,6 +81,13 @@
         if ((row0 - tb.off[e]) % TR != 0) continue;              // a 64-row tile inside an earlier item's TR rows
         const int nrows = min(TR, tb.off[e + 1] - row0);
         const uint8_t* blob = b.blob[e - b.e0];
+#if !defined(__HIPCC__) && defined(__CUDA_ARCH__) && __CUDA_ARCH__ >= 800
+        constexpr bool TILES = has_tiles(WT) && !TWO_PASS && NS % 4 == 0;   // STRATA_EXPERT_STILE
+#else
+        constexpr bool TILES = false;
+#endif
+        const bool tiled = TILES && ((uintptr_t) blob & 2) != 0;
+        if constexpr (TILES) blob = (const uint8_t*) ((uintptr_t) blob & ~(uintptr_t) 2);
         const int rbase = fb * WR;
         // NVFP4: the expert's weight_scale_2 values, the blob's 16-byte tail {s_gate, s_up, s_down, 0} behind the down matrix (cpu::NativeFmt::tail_off = down_off + d_row n_embd), go on the
         // FP32 products: gate by s_gate and up by s_up before the SwiGLU, down by s_down as the rows are written.  Each scale stays on its own projection (NVFP4.md, "Where the global
@@ -102,6 +109,21 @@
         // STRATA_PF_FUSED_Q8GU=1): two blocks a stage, as the Q8_0 down rows read theirs
         constexpr bool GU256 = (GU || ((WT == T_Q2_K || WT == T_Q3_K || WT == T_Q4_K || WT == T_Q5_K || WT == T_Q6_K || WT == T_IQ4_XS || iq_down_format(WT)) && D_ROWS_K % 256 == 0)) && WT != T_Q2_0 && WT != T_Q8_0 && WT != T_NVFP4 && !is_tq(WT);   // (a K-quant DOWN walks its 256-value super-blocks too, when n_ff is a multiple of 256: Qwen3.6's 512)
         constexpr bool B128 = is_tq(WT);   // (CUDA, STRATA_PF_FUSED_TQ=1) 128-value blocks, gate/up and down: a block per two stages, sub-blocks 0-3
+        // (tiles) the tile of super-block sb of this thread's weight row, and the row's place in it
+        const int trow = GU ? fb * (WR / 2) + 8 * (ur >> 4) + (ur & 7) : rbase + ur;
+        auto tile = [&](int sb) { return blob + (GU ? ((ur & 8) ? geo.up_off : 0) : geo.down_off) + ((size_t) (trow >> 4) * (NS / 4) + sb) * 16 * BS; };
+        auto load_tile = [&](int s, uint32_t (&w)[RAW]) {
+            if constexpr (TILES) {
+                static_assert(GU256, "a tile is 256 values wide");
+                if constexpr (KLEAN) {   // the lean words: this thread's half of the 32 bytes
+                    uint32_t f[raw_words(WT)];
+                    load_tile_unit<WT>(tile(s >> 2), trow & 15, 2 * (s & 3) + uj, f);
+#pragma unroll
+                    for (int k = 0; k < 4; ++k) w[k] = f[4 * uj + k];
+                    w[4] = f[8]; w[5] = f[9];
+                } else load_tile_unit<WT>(tile(s >> 2), trow & 15, 2 * (s & 3) + uj, w);
+            }
+        };
         auto unit = [&](int s) -> const uint8_t* {                  // the block of stage s's sub-block
             if (B128) return wrow + (s >> 1) * BS;
             if (GU256) return wrow + (s >> 2) * BS;
@@ -112,7 +134,7 @@
         // chunk that starts past the slot's end is not copied; the others stay inside the aligned 16 bytes of a valid byte)
         auto sw_copy = [&](int j) {
             if constexpr (SWT) {
-                if (j >= NS / SW_SPB) return;
+                if (tiled || j >= NS / SW_SPB) return;
                 uint8_t* d = sraw + (j & 1) * (WR * SW_ROW);
                 for (int c = copy_tid; c < WR * SW_NCH; c += NT) {
                     const int rr = c / SW_NCH, k = c - SW_NCH * rr;       // weight row rr of the item (the numbering of ur above)
@@ -276,9 +298,16 @@
         constexpr int PF = 2;
         constexpr int SBB = WT == T_Q2_0 || WT == T_NVFP4 ? 4 * BS : WT == T_Q8_0 ? 8 * BS : is_tq(WT) ? 2 * BS : BS;   // bytes per 256 values of a row
         auto prefetch_sb = [&](int sb) {
+            if constexpr (TILES) if (tiled) {   // the tile's lines, shared out among its 32 threads
+                if (dec && sb < NS / 4) pf_l2(tile(sb) + min(16 * BS - 1, 128 * (2 * (trow & 15) + uj)));
+                return;
+            }
             if (dec && sb < GU_ROWS_K / 256) pf_l2(wrow + sb * SBB + (uj ? SBB - 1 : 0));
         };
-        if constexpr (SWT) {   // staged: the weight bytes come by cp.async below, no L2 prefetch
+        if (tiled) {
+#pragma unroll
+            for (int sb = 0; sb < PF; ++sb) prefetch_sb(sb);
+        } else if constexpr (SWT) {   // staged: the weight bytes come by cp.async below, no L2 prefetch
         } else if (GU) {
 #pragma unroll
             for (int sb = 0; sb < PF; ++sb) prefetch_sb(sb);
@@ -396,11 +425,13 @@
         // (the two-pass loads exist for the NT = 256 instances' formats only: no Q5_0 instance takes them)
         auto issue = [&](int s) { if constexpr (TWO_PASS) { LdIssue l{pc, 0}; uint32_t w[5]; load_unit_l<WT>(l, unit(s), sub(s), w); } };
         auto take = [&](int s) { if constexpr (TWO_PASS) { LdTake l{pc, 0}; load_unit_l<WT>(l, unit(s), sub(s), raw); } };
+        if (tiled) { if (dec) load_tile(0, raw); } else
         if constexpr (SWT) { if (dec) load_sw(0, raw); } else
         if constexpr (KLEAN) { if (dec) kq_lean_load<WT>(unit(0), sub(0), uj, raw); } else
         if (dec) load_unit<WT>(unit(0), sub(0), raw);
         if (dec && TWO_PASS && 2 < NS) issue(2);
         put(raw, 0);
+        if (tiled) { if (dec) load_tile(1, raw); } else
         if constexpr (SWT) { if (dec) load_sw(1, raw); } else
         if constexpr (KLEAN) { if (dec) kq_lean_load<WT>(unit(1), sub(1), uj, raw); } else
         if (dec) load_unit<WT>(unit(1), sub(1), raw);
@@ -424,7 +455,7 @@
             if (s + AST - 1 < NS) load_act(s + AST - 1, ls);
             if constexpr (SWT) { if (s % SW_SPB == SW_SPB - 2) sw_copy(s / SW_SPB + 2); }   // the ring slot's last reader is behind this stage's barrier; the copy is waited for two slots on
             cp_commit();
-            if (!SWT && GU && (s & 3) == 0) prefetch_sb((s >> 2) + PF);
+            if ((tiled || (!SWT && GU)) && (s & 3) == 0) prefetch_sb((s >> 2) + PF);
             if (on0) {
                 const uint8_t* W = wt + (s & 1) * WT_BYTES;
                 const float* S = ws + (s & 1) * WS_FLOATS;
@@ -577,6 +608,7 @@
                         take(s + 2);
                         if (s + 3 < NS) issue(s + 3);
                     } else {
+                        if (tiled) load_tile(s + 2, raw); else
                         if constexpr (SWT) load_sw(s + 2, raw); else
                         if constexpr (KLEAN) kq_lean_load<WT>(unit(s + 2), sub(s + 2), uj, raw); else
                         load_unit<WT>(unit(s + 2), sub(s + 2), raw);
@@ -592,7 +624,7 @@
             if (s + AST - 1 < NS) load_act(s + AST - 1);
             if constexpr (SWT) { if (s % SW_SPB == SW_SPB - 2) sw_copy(s / SW_SPB + 2); }   // the ring slot's last reader is behind this stage's barrier; the copy is waited for two slots on
             cp_commit();
-            if (!SWT && GU && (s & 3) == 0) prefetch_sb((s >> 2) + PF);
+            if ((tiled || (!SWT && GU)) && (s & 3) == 0) prefetch_sb((s >> 2) + PF);
             if (on0) {
                 const uint8_t* W = wt + (s & 1) * WT_BYTES;
                 const float* S = ws + (s & 1) * WS_FLOATS;
@@ -747,6 +779,7 @@
                         take(s + 2);
                         if (s + 3 < NS) issue(s + 3);
                     } else {
+                        if (tiled) load_tile(s + 2, raw); else
                         if constexpr (SWT) load_sw(s + 2, raw); else
                         if constexpr (KLEAN) kq_lean_load<WT>(unit(s + 2), sub(s + 2), uj, raw); else
                         load_unit<WT>(unit(s + 2), sub(s + 2), raw);

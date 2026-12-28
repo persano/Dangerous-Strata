@@ -54,12 +54,19 @@ struct NativeExpertLayout {
     bool gu_nib = false;                // STRATA_EXPERT_NIBBLE: gate/up as 4-bit codes (strata/core/expert_nibble.hpp's
                                         // slot); set only by native_expert_layout_nib
     const float* d_signs = nullptr;
+    bool stile = false;                 // STRATA_EXPERT_STILE: the blob's rows are in 16-row tiles (cuda/moe_stile.cuh)
 };
 NativeExpertLayout native_expert_layout(int gu_type, int d_type, int64_t n_embd, int64_t n_ff);
 /// STRATA_EXPERT_NIBBLE: a converted VRAM slot - gate/up as 4-bit codes, scales and d (expert_nibble.hpp's layout:
 /// up_off = the up rows' codes, down_off = kGuBytes, bytes = the slot), the GGUF down rows after them.  IQ2_S /
 /// IQ3_XXS / IQ3_S at n_embd 2560, n_ff 640 only, and only in a build with the kernels (`native_expert_nib_supported`).
 NativeExpertLayout native_expert_layout_nib(int gu_type, int d_type, int64_t n_embd, int64_t n_ff);
+/// STRATA_EXPERT_STILE=1 (opt-in, CUDA sm_80+): this layer's experts can be held in 16-row tiles and run on INT8 tensor cores.
+bool expert_stile_supported(int gu_type, int d_type, int64_t n_embd, int64_t n_ff) noexcept;
+/// Rearranges `n` blobs of layout `L` (host arrays of device addresses): to tiles, or back to GGUF rows.  Blob i's gate rows go
+/// to dst_gu[i], its up rows `dst_up_off` bytes on, its down rows to dst_down[i].  In place when they are the blob's own.
+bool expert_stile_convert(const NativeExpertLayout& L, const unsigned long long* src, const unsigned long long* dst_gu,
+                          size_t dst_up_off, const unsigned long long* dst_down, int n, bool to_tiles, void* stream);
 bool native_expert_nib_supported(int gu_type, int d_type, int64_t n_embd, int64_t n_ff) noexcept;
 /// Whether `native_expert_grouped` has kernels for this gate/up and down type pair at these dimensions, and the
 /// prompt path's dequantizer takes both (checked for every layer at startup, before anything is allocated).

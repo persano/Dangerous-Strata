@@ -576,6 +576,51 @@ __device__ __forceinline__ uint32_t fold3_u32(uint32_t r4, int s) {
 __device__ __forceinline__ uint32_t fold2_u32(uint32_t lo4, uint32_t scale) {
     return (lo4 & 0x03030303u) * (scale & 15u);
 }
+// STRATA_EXPERT_STILE (cuda/moe_stile.cuh): the formats with a tile layout, 16 rows of one 256-value block each
+__host__ __device__ constexpr bool has_tiles(int t) { return t == T_IQ4_XS || t == T_Q4_K || t == T_IQ3_XXS || t == T_IQ3_S; }
+// load_unit's words for sub-block `ib` of row `r` (0..15) of the tile at `t`: the same bits, from their places in the tile
+template <int T, int NW> __device__ __forceinline__ void load_tile_unit(const uint8_t* t, int r, int ib, uint32_t (&w)[NW]) {
+    const int hi = r >> 3, row4 = 4 * (r & 7);
+    const uint16_t* d = (const uint16_t*) t;
+    if constexpr (T == T_IQ4_XS) {   // d[16], scales_h[16], scales_l[16], q[8][32] of {row g, row g + 8}
+        const uint32_t* q = (const uint32_t*) (t + 128) + 64 * ib + 2 * row4 + hi;
+#pragma unroll
+        for (int k = 0; k < 4; ++k) w[k] = q[2 * k];
+        const uint32_t ls = ((((const uint32_t*) (t + 64))[r] >> (4 * ib)) & 15) | (((uint32_t) (d[16 + r] >> (2 * ib)) & 3) << 4);
+        w[4] = d[r] | (ls << 16);
+    } else if constexpr (T == T_Q4_K) {   // {d, dmin}[16], three words of scales [16], q[8][32] of {row g, row g + 8}: nibbles of two sub-blocks
+        const uint32_t* q = (const uint32_t*) (t + 256) + 64 * (ib & ~1) + 2 * row4 + hi;
+        const uint32_t m = 0x0F0F0F0Fu;
+#pragma unroll
+        for (int k = 0; k < 4; ++k) {
+            const uint32_t e = q[2 * k], o = q[64 + 2 * k];
+            w[k] = (e & m) | ((o & m) << 4);
+            w[4 + k] = ((e >> 4) & m) | (o & ~m);
+        }
+        const uint32_t* h = (const uint32_t*) t;
+        w[8] = h[r];
+        const int sh = 8 * (ib & 3);
+        const uint32_t b0 = (h[16 + r] >> sh) & 0xFFu, b1 = (h[32 + r] >> sh) & 0xFFu, b2 = (h[48 + r] >> sh) & 0xFFu;
+        w[9] = (ib < 4 ? b0 | (b1 << 8) : b2 | (b0 << 8) | (b1 << 16)) | ((uint32_t) ib << 24);
+    } else if constexpr (T == T_IQ3_XXS || T == T_IQ3_S) {   // q[8][32]: bytes {row g: k, k + 4; row g + 8: k, k + 4}
+        const uint32_t* q = (const uint32_t*) (t + (T == T_IQ3_XXS ? 32 + 512 : 32 + 64 + 128 + 512)) + 32 * ib + row4;
+        uint32_t a = 0, b = 0;
+#pragma unroll
+        for (int k = 0; k < 4; ++k) {
+            const uint32_t v = q[k] >> (16 * hi);
+            a |= (v & 0xFFu) << (8 * k);
+            b |= ((v >> 8) & 0xFFu) << (8 * k);
+        }
+        w[0] = a; w[1] = b;
+        if constexpr (T == T_IQ3_XXS) {   // d[16], aux[8][16]
+            w[2] = ((const uint32_t*) (t + 32))[16 * ib + r];
+            w[3] = d[r];
+        } else {                          // d[16], scales[16], qh[8][16], signs[8][16]
+            w[2] = ((const uint32_t*) (t + 224))[16 * ib + r];
+            w[3] = d[r] | ((uint32_t) t[96 + 16 * ib + r] << 16) | (((((const uint32_t*) (t + 32))[r] >> (4 * ib)) & 15u) << 24);
+        }
+    }
+}
 template <int T, int NW> __device__ __forceinline__ void load_unit(const uint8_t* bp, int ib, uint32_t (&w)[NW]) {
     static_assert(NW >= raw_words(T), "raw words");
     if constexpr (T == T_IQ1_M) {
