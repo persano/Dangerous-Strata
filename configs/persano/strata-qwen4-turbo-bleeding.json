@@ -29,6 +29,8 @@
     "--prompt-cache-spread",
     "--lookup-max-t",
     "64",
+    "--mtp-draft-vocab",
+    "${FORK}\\dflash2\\qwen4\\draft-vocab-en-es.bin",
     "--lookup-sizes",
     "16,24,32,48,64",
     "--vision"
@@ -52,7 +54,6 @@
   "thinking": "on",
   "env": {
     "STRATA_RAM_KEEP_GIB": "0",
-    "STRATA_DF2_HEAD": "native",
     "STRATA_TOOL_ORDER": "1",
     "STRATA_HC_BF16TC": "1",
     "STRATA_MOE_SH9": "1",
@@ -101,6 +102,8 @@
     "0.35",
     "--lookup-max-t",
     "64",
+    "--mtp-draft-vocab",
+    "${FORK}\\dflash2\\qwen4\\draft-vocab-en-es.bin",
     "--lookup-sizes",
     "16,24,32,48,64"
   ],
