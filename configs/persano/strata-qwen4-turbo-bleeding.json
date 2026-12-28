@@ -18,7 +18,7 @@
     "--kv",
     "int8",
     "--spec",
-    "7",
+    "8",
     "--max-context",
     "262144",
     "--kv-resident",
@@ -29,6 +29,8 @@
     "--prompt-cache-spread",
     "--lookup-max-t",
     "64",
+    "--lookup-sizes",
+    "16,24,32,48,64",
     "--vision"
   ],
   "cwd": "${STRATA_HOME}\\terminal",
@@ -79,7 +81,10 @@
     "STRATA_PF_DM16": "1",
     "STRATA_GDN_W64_PIPE": "8",
     "STRATA_BF16_TC": "1",
-    "STRATA_VHEAD_BITPLANE": "1"
+    "STRATA_VHEAD_BITPLANE": "1",
+    "STRATA_DRAFT_COPY": "1",
+    "STRATA_RTX30_Q4": "1",
+    "STRATA_RTX30_Q4_EXACT": "1"
   },
   "gpu": 0,
   "gpus_asked": true,
@@ -91,11 +96,13 @@
     "--prompt-cache-tail",
     "--prompt-cache-spread",
     "--spec",
-    "7",
+    "8",
     "--draft-conf",
     "0.35",
     "--lookup-max-t",
-    "64"
+    "64",
+    "--lookup-sizes",
+    "16,24,32,48,64"
   ],
   "parallel": 1,
   "vision": {
