@@ -8689,6 +8689,7 @@ namespace {
 bool g_grouped_v1 = env_on("STRATA_GROUPED_V1");
 #include "i8_expert.cuh"   // OWN-I8: our own int8 dot-product kernels (native_expert_i8 below)
 #include "moe_sh9_q4.cuh"   // w4-moe-shared-9th: 9th-route Q8_0 shared expert in q4_lite MoE
+#include "moe_stile.cuh"    // STRATA_EXPERT_STILE: experts in 16-row tiles on INT8 tensor cores
 // OWN-I8: STRATA_EXPERT_I8, read once: 1 = on, 0 = off, -1 = not set (then the card class decides: i8_expert_rule.hpp)
 std::atomic<bool> g_i8_mmq_free{false};   // set before main by a build without MMQ (native_expert_i8_set_mmq_free)
 int i8_switch_raw() {
@@ -9117,6 +9118,77 @@ static bool kqp_sh9_active() {
 }
 #endif
 
+#if defined(STRATA_Q4_OPT) && !defined(__HIPCC__)
+template<bool PACK> static bool stile_convert_one(int ty, int64_t n_row, int64_t n_col, size_t off, size_t dst_off,
+                                                  const unsigned long long* src, const unsigned long long* dst, int n, cudaStream_t s) {
+#define STRATA_STILE_CONV(TY) \
+    case TY: \
+        if (n_col == 2048) stile::convert_kernel<TY, 8, PACK><<<g, 256, 0, s>>>(a, b, off, dst_off); \
+        else stile::convert_kernel<TY, 2, PACK><<<g, 256, 0, s>>>(a, b, off, dst_off); \
+        break;
+    for (int i = 0; i < n; i += stile::kPtrs) {
+        const int k = std::min(n - i, stile::kPtrs);
+        stile::Ptrs a{}, b{};
+        for (int j = 0; j < k; ++j) { a.p[j] = src[i + j]; b.p[j] = dst[i + j]; }
+        const dim3 g((unsigned) (n_row / 16), (unsigned) k);
+        switch (ty) { STRATA_STILE_CONV(12) STRATA_STILE_CONV(18) STRATA_STILE_CONV(21) STRATA_STILE_CONV(23) default: return false; }
+    }
+#undef STRATA_STILE_CONV
+    return true;
+}
+static void stile_launch(const NativeExpertLayout& L, const unsigned long long* grp_ptr, const int32_t* grp_start,
+                         const int32_t* n_groups, const int32_t* ent_dst, const int32_t* ent_tok, int64_t cap_entries,
+                         const block_q8_1* X, block_q8_1* hq, float* out, cudaStream_t s) {
+    static const int sms = [] {
+        int dev = 0, v = 0;
+        if (cudaGetDevice(&dev) != cudaSuccess || cudaDeviceGetAttribute(&v, cudaDevAttrMultiProcessorCount, dev) != cudaSuccess) v = 64;
+        return v;
+    }();
+    // persistent blocks; no more of them than the largest call has work for
+    const dim3 gg((unsigned) std::min<int64_t>(cap_entries * 16, sms * 4)), gd((unsigned) std::min<int64_t>(cap_entries * 32, sms * 8));
+#define STRATA_STILE_GU(TY) case TY: launch_pdl(stile::gu_kernel<TY>, gg, dim3(256), 0, s, grp_ptr, grp_start, n_groups, ent_tok, X, hq, L.up_off); break;
+#define STRATA_STILE_DN(TY) case TY: launch_pdl(stile::down_kernel<TY>, gd, dim3(128), 0, s, grp_ptr, grp_start, n_groups, ent_dst, (const block_q8_1*) hq, out, L.down_off); break;
+    switch (L.gu_type) { STRATA_STILE_GU(12) STRATA_STILE_GU(18) STRATA_STILE_GU(21) STRATA_STILE_GU(23) }
+    switch (L.d_type) { STRATA_STILE_DN(12) STRATA_STILE_DN(18) STRATA_STILE_DN(21) STRATA_STILE_DN(23) }
+#undef STRATA_STILE_GU
+#undef STRATA_STILE_DN
+    check("expert_stile");
+}
+#endif
+
+bool expert_stile_supported(int gu_type, int d_type, int64_t n_embd, int64_t n_ff) noexcept {
+#if defined(STRATA_Q4_OPT) && !defined(__HIPCC__)
+    static const bool on = [] { const char* v = std::getenv("STRATA_EXPERT_STILE"); return v != nullptr && std::atoi(v) == 1; }();
+    if (!on || n_embd != 2048 || n_ff != 512 || !stile::type_ok(gu_type) || !stile::type_ok(d_type)) return false;
+    static const bool cc = [] {
+        int dev = 0, maj = 0;
+        return cudaGetDevice(&dev) == cudaSuccess &&
+               cudaDeviceGetAttribute(&maj, cudaDevAttrComputeCapabilityMajor, dev) == cudaSuccess && maj >= 8;
+    }();
+    return cc;
+#else
+    (void) gu_type; (void) d_type; (void) n_embd; (void) n_ff;
+    return false;
+#endif
+}
+
+bool expert_stile_convert(const NativeExpertLayout& L, const unsigned long long* src, const unsigned long long* dst_gu,
+                          size_t dst_up_off, const unsigned long long* dst_down, int n, bool to_tiles, void* stream) {
+#if defined(STRATA_Q4_OPT) && !defined(__HIPCC__)
+    if (n <= 0) return true;
+    cudaStream_t s = (cudaStream_t) stream;
+    auto one = [&](int ty, int64_t rows, int64_t cols, size_t off, size_t dst_off, const unsigned long long* dst) {
+        return to_tiles ? stile_convert_one<true>(ty, rows, cols, off, dst_off, src, dst, n, s)
+                        : stile_convert_one<false>(ty, rows, cols, off, dst_off, src, dst, n, s);
+    };
+    return one(L.gu_type, L.n_ff, L.n_embd, 0, 0, dst_gu) && one(L.gu_type, L.n_ff, L.n_embd, L.up_off, dst_up_off, dst_gu) &&
+           one(L.d_type, L.n_embd, L.n_ff, L.down_off, 0, dst_down) && cudaPeekAtLastError() == cudaSuccess;
+#else
+    (void) L; (void) src; (void) dst_gu; (void) dst_up_off; (void) dst_down; (void) n; (void) to_tiles; (void) stream;
+    return false;
+#endif
+}
+
 bool native_expert_sh9_enabled() {
 #if defined(STRATA_Q4_OPT) && STRATA_EXP_LAYOUTS && !defined(__HIPCC__)
     if (!sh9_dev_cc_ok()) return false;   // kernel bodies are guarded for __CUDA_ARCH__ >= 750 (Pascal/Volta safe)
@@ -9171,7 +9243,8 @@ bool native_expert_grouped_sh9(const NativeExpertLayout& L, const unsigned long 
     const uint8_t* sh_d = (const uint8_t*) sh_down;
     block_q8_1* sh_hq_p = (block_q8_1*) sh_hq;
 
-    const dim3 gl_gu((unsigned) (L.n_ff / 32), (unsigned) (cap_groups + 1));
+    // tiles: the row kernels run the shared expert alone (block row 0), the tile kernels the groups
+    const dim3 gl_gu((unsigned) (L.n_ff / 32), (unsigned) (L.stile ? 1 : cap_groups + 1));
     const size_t sh_gu = (size_t) LDS_NT * (size_t) (L.n_embd / 32) * sizeof(block_q8_1);
     switch (L.gu_type) {
         case 8:  launch_pdl(native_gu_fused_sh9_kernel<8>, gl_gu, dim3(512), sh_gu, s, grp_ptr, grp_start, n_groups, ent_tok, X, L, hq, sh_g, sh_u, sh_hq_p, sh_ntok); break;
@@ -9189,7 +9262,7 @@ bool native_expert_grouped_sh9(const NativeExpertLayout& L, const unsigned long 
         case 23: launch_pdl(native_gu_fused_iq_sh9_kernel<23, true>, gl_gu, dim3(512), sh_gu, s, grp_ptr, grp_start, n_groups, ent_tok, X, L, hq, sh_g, sh_u, sh_hq_p, sh_ntok); break;
         default: return false;
     }
-    const dim3 gl_dn((unsigned) ((L.n_embd + LDS_RB - 1) / LDS_RB), (unsigned) (cap_groups + 1));
+    const dim3 gl_dn((unsigned) ((L.n_embd + LDS_RB - 1) / LDS_RB), (unsigned) (L.stile ? 1 : cap_groups + 1));
     const size_t sh_dn = (size_t) LDS_NT * (size_t) (L.n_ff / 32) * sizeof(block_q8_1);
     switch (L.d_type) {
         case 8:  launch_pdl(native_down_lds_sh9_kernel<8>, gl_dn, dim3(512), sh_dn, s, grp_ptr, grp_start, n_groups, ent_dst, hq, L, out, sh_d, sh_hq_p, sh_out, sh_ntok); break;
@@ -9207,6 +9280,7 @@ bool native_expert_grouped_sh9(const NativeExpertLayout& L, const unsigned long 
         case 23: launch_pdl(native_down_lds_iq_sh9_kernel<23, true>, gl_dn, dim3(512), sh_dn, s, grp_ptr, grp_start, n_groups, ent_dst, hq, L, out, sh_d, sh_hq_p, sh_out, sh_ntok); break;
         default: return false;
     }
+    if (L.stile) stile_launch(L, grp_ptr, grp_start, n_groups, ent_dst, ent_tok, cap_entries, X, hq, out, s);
     strata::dispatch::kernel(strata::dispatch::kExpert, 2, L.gu_type, (int) L.n_embd, (int) L.n_ff, L.d_type);
     check("native_expert_grouped_sh9");
     return true;
@@ -9545,6 +9619,14 @@ void native_expert_grouped(const NativeExpertLayout& L, const unsigned long long
     if (cap_groups <= 0 || cap_entries <= 0) return;
     strata::dispatch::kernel(strata::dispatch::kExpert, 0, L.gu_type, (int) L.n_embd, (int) L.n_ff, L.d_type);   // BW-MEASURE: one grouped expert call
     if (L.n_ff % 32 != 0) { std::fprintf(stderr, "native_expert_grouped: n_ff %lld\n", (long long) L.n_ff); std::exit(1); }
+#if defined(STRATA_Q4_OPT) && !defined(__HIPCC__)
+    if (L.stile) {
+        const size_t one = (size_t) cap_entries * (size_t) L.n_ff * sizeof(float);
+        stile_launch(L, grp_ptr, grp_start, n_groups, ent_dst, ent_tok, cap_entries, (const block_q8_1*) x_q8_1,
+                     (block_q8_1*) ((uint8_t*) scratch + 3 * ((one + 255) & ~(size_t) 255)), out, (cudaStream_t) stream);
+        return;
+    }
+#endif
     // Blackwell sm_120/sm_121 Tensor Core NVFP4 grouped verify (T >= 2, cap_entries > 10):
     // single-token T=1 (cap_entries <= 10) stays on sub-warp row_dot_20_sub8 to avoid m16n8k16 N=8 padding.
     if (!g_grouped_v1 && cap_entries > 10 && L.gu_type == 40 && L.d_type == 40 && !L.gu_nib && L.had_block == 0 && g_exp_phase == 0 &&
