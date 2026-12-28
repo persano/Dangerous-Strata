@@ -69,6 +69,7 @@
 #include "strata/core/remote_expert_opt.hpp"
 #include "strata/core/expert_cache.hpp"
 #include "strata/core/expert_nibble.hpp"
+#include "strata/core/expert_stile.hpp"
 #include "strata/core/conversation_snapshot.hpp"
 #include "strata/core/lookup_default.hpp"
 #include "strata/core/serve_stop_bound.hpp"
@@ -13668,6 +13669,8 @@ int main(int argc, char** argv) {
                          (long long) prefilled, (long long) (per_layer ? xcache.slots() : want), fill_s,
                          fill_s > 0 ? (double) fill_bytes / 1e6 / fill_s : 0.0);
         }
+        if (!unified_fill && !multi_gpu && stages.empty() && !per_layer && !nib::any_on() && strata::core::stile::arm(xcache))
+            std::fprintf(stderr, "strata generate: STRATA_EXPERT_STILE: the decode window reads the experts in 16-row tiles\n");
 #if defined(STRATA_HAVE_Q4S)
         // ONE-ENG (CUDA first; HIP too since FX-AMD-PERF, #10187: strata-q4-lite kept the spilled experts in page-locked RAM on
         // AMD as well, and the main route's AMD start left every miss to the CPU pool on the mapped file, 3-7 tok/s on a 16 GB RX 6800 XT

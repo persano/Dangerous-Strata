@@ -236,6 +236,20 @@ public:
     bool fill_slot_queued_parts(int32_t slot, const BlobPart* parts, int n, std::string& err);
     bool sync_queued(std::string& err);
 
+    /// STRATA_EXPERT_STILE (strata/core/expert_stile.hpp): rearranges `n` slots of one layer in place (host array of device
+    /// addresses), GGUF rows to 16-row tiles or back.  0: the layer stays in rows, 1: queued on stream 0, -1: an error.
+    using Tiler = int (*)(int64_t layer, const unsigned long long* slots, int n, bool to_tiles);
+    /// After the first fill; a slot filled later holds rows until the next `arrange`.
+    void set_tiler(Tiler t) { tiler_ = t; tiled_.assign((size_t) slots_, 0); mixed_ = true; }
+    /// Puts every resident slot in tiles, or every slot that is not lent back in rows, and waits for it.  Returns at once
+    /// when nothing changed since the last time.
+    bool arrange(bool tiles, std::string& err);
+    /// Whether the slot that holds device address `p` is in tiles.
+    bool tiled(const void* p) const;
+    /// Whenever the prompt path runs, its buffers are in [p, p + bytes) (nothing: it has its own).  A lent slot that it did
+    /// not write is given back as it is, in tiles.
+    void lend(const void* p, uint64_t bytes);
+
     /// Reads `slot` back to the host and compares it to `host_blob`, byte for byte.  **THE ONLY THING THAT SAYS
     /// THE CACHE HOLDS THE EXPERT IT CLAIMS TO.**  A slot table that is right about indices and wrong about
     /// bytes produces a plausible token, which is exactly the failure this project has paid for most often.
@@ -298,6 +312,12 @@ private:
     int64_t blob_ = 0;
     int64_t next_free_ = 0;
     int64_t fills_ = 0;
+    Tiler tiler_ = nullptr;             ///< STRATA_EXPERT_STILE
+    std::vector<uint8_t> tiled_;        ///< per slot: 1 in tiles (empty: no tiler)
+    const uint8_t *lent_lo_ = nullptr, *lent_hi_ = nullptr;
+    int32_t slot_at(const void* p) const;
+    bool mixed_ = false;                ///< a fill since the last `arrange`
+    bool all_tiled_ = false;            ///< what the last `arrange` left
     /// R4.2g.  `per_layer_` off (the default) leaves `next_free_` as the only admission counter, so the
     /// pre-existing path is untouched.
     bool per_layer_ = false;
