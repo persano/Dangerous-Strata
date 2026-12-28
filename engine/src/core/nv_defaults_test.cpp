@@ -5,6 +5,9 @@
 #include "strata/core/nv_arch_class.hpp"
 #include "strata/core/nv_chunk.hpp"
 #include "strata/core/nv_defaults.hpp"
+#ifdef STRATA_RTX30_CUDA
+#include "strata/core/rtx30_q4.hpp"
+#endif
 #include "strata/core/q4_arch_switch.hpp"
 #include "strata/core/q4_opt.hpp"
 #include "strata/prefill/nvfp4_prefill_mode.hpp"
@@ -331,6 +334,17 @@ int main() {
         CHECK(!find(a16, "STRATA_VERIFY_DEVICE_HITS") && !find(a16, "STRATA_ADAPT_FETCH"));
         CHECK(find(a24, "STRATA_VERIFY_DEVICE_HITS") && *find(a24, "STRATA_VERIFY_DEVICE_HITS") == "1");
         CHECK(find(a24, "STRATA_VHEAD_BITPLANE") && *find(a24, "STRATA_VHEAD_BITPLANE") == "1");
+        // sm_86 runs STRATA_RTX30_Q4 in its exact mode unless the user sets the switch
+        CHECK(find(a24, "STRATA_RTX30_Q4_EXACT") && *find(a24, "STRATA_RTX30_Q4_EXACT") == "1");
+        put("STRATA_RTX30_Q4", "1");
+        CHECK(!find(nv_default_env(8, 6, false, 24ull << 30), "STRATA_RTX30_Q4_EXACT"));
+        unset("STRATA_RTX30_Q4");
+#ifdef STRATA_RTX30_CUDA
+        // building the table (a 12 GiB card asks for the mode) must not cache the environment before the defaults are written
+        put("STRATA_RTX30_Q4_EXACT", "1");
+        CHECK(strata::core::rtx30_q4_request().mode == 1);
+        unset("STRATA_RTX30_Q4_EXACT");
+#endif
     }
     // round 0212: STRATA_MMQ_KQ=1 is a default for compute capability 8.0+ (owner yes 11-03), with its own off switches
     unset("STRATA_NV_KQ_DEFAULT");
