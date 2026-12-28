@@ -904,6 +904,7 @@ bool ExpertCache::fill_slot(int32_t slot, const uint8_t* host_blob, void* stream
         return false;
     }
     ++fills_;
+    if (!tiled_.empty()) { tiled_[(size_t) slot] = 0; mixed_ = true; }
     return true;
 }
 #if defined(STRATA_HAVE_Q4S)   // the Qwen4 .strata (Q4S) experts only: a blob in pieces (expert_source.hpp BlobPart)
@@ -942,6 +943,7 @@ bool ExpertCache::fill_slot_parts(int32_t slot, const BlobPart* parts, int n, vo
         }
     }
     ++fills_;
+    if (!tiled_.empty()) { tiled_[(size_t) slot] = 0; mixed_ = true; }
     return true;
 }
 #endif
@@ -979,6 +981,7 @@ bool ExpertCache::fill_slot_blocking(int32_t slot, const uint8_t* host_blob, std
         return false;
     }
     ++fills_;
+    if (!tiled_.empty()) { tiled_[(size_t) slot] = 0; mixed_ = true; }
     return true;
 }
 
@@ -1001,6 +1004,7 @@ bool ExpertCache::fill_slot_queued(int32_t slot, const uint8_t* host_blob, std::
         return false;
     }
     ++fills_;
+    if (!tiled_.empty()) { tiled_[(size_t) slot] = 0; mixed_ = true; }
     return true;
 }
 
@@ -1038,7 +1042,56 @@ bool ExpertCache::fill_slot_queued_parts(int32_t slot, const BlobPart* parts, in
         }
     }
     ++fills_;
+    if (!tiled_.empty()) { tiled_[(size_t) slot] = 0; mixed_ = true; }
     return true;
+}
+
+int32_t ExpertCache::slot_at(const void* p) const {
+    const uint8_t* q = (const uint8_t*) p;
+    if (base_ == nullptr || q < base_ || q >= base_ + slot_end(slots_)) return kNotResident;
+    const uint64_t at = (uint64_t) (q - base_);
+    if (off_.empty()) return (int32_t) (at / (uint64_t) blob_);
+    return (int32_t) (std::upper_bound(off_.begin(), off_.end(), at) - off_.begin()) - 1;
+}
+
+bool ExpertCache::tiled(const void* p) const {
+    // the prompt path's buffers are in the lent slots, and its staged experts are GGUF rows
+    if (tiled_.empty() || ((const uint8_t*) p >= lent_lo_ && (const uint8_t*) p < lent_hi_)) return false;
+    const int32_t s = slot_at(p);
+    return s >= 0 && s < (int32_t) tiled_.size() && tiled_[(size_t) s] != 0;
+}
+
+void ExpertCache::lend(const void* p, uint64_t bytes) {
+    lent_lo_ = (const uint8_t*) p;
+    lent_hi_ = lent_lo_ + (p != nullptr ? bytes : 0);
+}
+
+bool ExpertCache::arrange(bool tiles, std::string& err) {
+    if (tiler_ == nullptr || (!mixed_ && all_tiled_ == tiles)) return true;
+    std::vector<unsigned long long> at;
+    bool skipped = false;
+    for (int64_t l = 0; l < n_layers_; ++l) {
+        at.clear();
+        for (int64_t e = 0; e < n_expert_; ++e) {
+            const int32_t s = residency_[(size_t) (l * n_expert_ + e)];
+            if (s < 0) continue;
+            if (tiled_[(size_t) s] == (tiles ? 1 : 0)) continue;
+            const uint8_t* p = device_slot(s);
+            if (!tiles && p >= lent_lo_ && p < lent_hi_) {          // (a window runs only when every loan is over)
+                skipped = true;
+                continue;
+            }
+            at.push_back((unsigned long long) p);
+            tiled_[(size_t) s] = tiles ? 1 : 0;
+        }
+        if (!at.empty() && tiler_(l, at.data(), (int) at.size(), tiles) < 0) {
+            err = "ExpertCache::arrange: the slots of layer " + std::to_string(l) + " could not be rearranged";
+            return false;
+        }
+    }
+    mixed_ = skipped;
+    all_tiled_ = tiles;
+    return sync_queued(err);
 }
 
 bool ExpertCache::sync_queued(std::string& err) {

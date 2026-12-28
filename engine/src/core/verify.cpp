@@ -28,6 +28,7 @@
 #include "strata/core/pending_cuda_error.hpp"
 #include "strata/core/window_evict.hpp"
 #include "strata/core/expert_nibble.hpp"
+#include "strata/core/expert_stile.hpp"
 #include "strata/core/pin_budget.hpp"
 #include "strata/core/token_mask.hpp"
 #include "strata/core/tap_plan.hpp"
@@ -4668,6 +4669,8 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
                 }
             }
         }
+        // STRATA_EXPERT_STILE: the tile kernels do not fold the shared expert in; on its own stream it runs beside them
+        if (strata::core::stile::on(l)) sh9_want = false;
         sh9_[grp] = {};
 #endif
         const bool sh_fork =
@@ -5216,6 +5219,7 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
                     NativeExpertLayout L = native_expert_layout(f.gu_type, f.d_type, f.n_embd, f.n_ff);
 #endif
                     if (f.had_d) { L.had_block = f.had_block; L.d_signs = had_sh_; }   // APR: h is rotated in there
+                    L.stile = vram && strata::core::stile::on(l);
                     launch_native(L);
                 }
 #else
@@ -5230,6 +5234,7 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
                 NativeExpertLayout L = native_expert_layout(f.gu_type, f.d_type, f.n_embd, f.n_ff);
 #endif
                 if (f.had_d) { L.had_block = f.had_block; L.d_signs = had_sh_; }   // APR: h is rotated in there
+                L.stile = vram && strata::core::stile::on(l);
                 launch_native(L);
 #endif
             } else {
@@ -5249,6 +5254,7 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
                 if (lay.native) {
                     const auto& f = lay.fmt[(size_t) l];
                     NativeExpertLayout L = native_expert_layout(f.gu_type, f.d_type, f.n_embd, f.n_ff);
+                    L.stile = strata::core::stile::on(l);
                     sh9_ran = native_expert_grouped_sh9(L, p_ptr, p_start, p_counts, p_dst, p_tok, cap, cap,
                                                         nat_xq_ + (size_t) tb * (N / 32) * 36, hit_scratch_, parts_out,
                                                         sh9_[grp].gate, sh9_[grp].up, sh9_[grp].down,
@@ -6678,6 +6684,7 @@ bool Verifier::prelaunch(int T, const int32_t* tokens, int64_t pos0, std::string
     cudaGraphExec_t exec_t = ar_off_ ? exec_nr_[sel_long_][T] : exec_[sel_long_][T];   // #871: the variant the previous stage refreshed
     if (T < 1 || T > max_t_ || exec_t == nullptr) { err = "verify: prelaunch before the window was captured"; return false; }
     if (released_.load()) { err = "verify: an earlier window never finished on the GPU (#267); restart the engine"; return false; }
+    if (!strata::core::stile::want(true, err)) return false;   // STRATA_EXPERT_STILE
     if (pos0 + T > ss_->qsa_states[ss_->qsa_primary()].max_cells) { err = "verify: the window runs past the context"; return false; }
     if (ss_->shared_kv && !shared_kv_prepare_write(*ss_, pos0, T, (void*) cs_, err)) return false;
     const Clock::time_point t0 = Clock::now();
@@ -6745,6 +6752,7 @@ bool Verifier::run(int T, const int32_t* tokens, int64_t pos0, PoolMultiFn pool,
         err = "verify: solo run() cannot execute on a metadata-only session (use run_slot_rows)";
         return false;
     }
+    if (!strata::core::stile::want(true, err)) return false;   // STRATA_EXPERT_STILE
     const bool measure = spec_measure_;
     // Clear this borrow and propagated stage borrows on every exit.
     struct ProposalBorrow {
@@ -7749,6 +7757,7 @@ void Verifier::set_split_commit_async(bool on) { g_split_commit_async = on; }
 
 bool Verifier::run_tree(int T, const strata::spec::TreePlan& tree, int64_t pos0, PoolMultiFn pool, void* user,
                         int32_t* out, std::string& err) {
+    if (!strata::core::stile::want(true, err)) return false;   // STRATA_EXPERT_STILE
 #if defined(STRATA_GPU_METAL)
     (void) T; (void) tree; (void) pos0; (void) pool; (void) user; (void) out;
     err = "verify: run_tree is not supported on Metal";
@@ -7879,6 +7888,7 @@ bool Verifier::capture_commit_tree(std::string& err) {
 
 bool Verifier::run_tree16(int T, const strata::spec::TreePlan16& tree, int64_t pos0, PoolMultiFn pool, void* user,
                           int32_t* out, std::string& err) {
+    if (!strata::core::stile::want(true, err)) return false;   // STRATA_EXPERT_STILE
 #if defined(STRATA_GPU_METAL)
     (void) T; (void) tree; (void) pos0; (void) pool; (void) user; (void) out;
     err = "verify: run_tree16 is not supported on Metal";
@@ -9424,6 +9434,7 @@ bool Verifier::run_slots(int S, const int32_t* tokens, const int64_t* pos, PoolM
 
 bool Verifier::run_slot_rows(const int* rows, int S, const int32_t* tokens, const int64_t* pos, PoolMultiFn pool,
                              void* user, int32_t* out, std::string& err) {
+    if (!strata::core::stile::want(true, err)) return false;   // STRATA_EXPERT_STILE
 #if defined(STRATA_GPU_METAL)
     // each row runs in its slot's state and commits there (a one-token window); nothing is left for commit_slots
     if (S < 1 || S > (int) strata::kernels::kVerifyMaxT) { err = "verify: batch window size out of range"; return false; }
@@ -9633,6 +9644,7 @@ bool Verifier::commit_slots(std::string& err) {
 }
 
 bool Verifier::run_slot_rows_nohead(const int* rows, int S, const int32_t* tokens, const int64_t* pos, std::string& err) {
+    if (!strata::core::stile::want(true, err)) return false;   // STRATA_EXPERT_STILE
 #if defined(STRATA_GPU_METAL)
     if (S < 1 || S > (int) strata::kernels::kVerifyMaxT) { err = "verify: batch window size out of range"; return false; }
     if (!strata::metal_engine::window_run_slots_nohead(metal_, rows, S, tokens, pos, err)) return false;
