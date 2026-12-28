@@ -61,6 +61,14 @@ bool sm75_tensor_core_card(const char* name) {
            icontains(name, "Tesla T");
 }
 
+#ifdef STRATA_RTX30_CUDA
+// Whether the user asked for STRATA_RTX30_Q4's fast mode (the default below is the exact one).  Not rtx30_q4_request():
+// that caches the environment on its first call, before apply_nv_defaults() has written the switch.
+static bool rtx30_fast_wanted() {
+    return strata::core::rtx30_q4_resolve(std::getenv("STRATA_RTX30_Q4"), std::getenv("STRATA_RTX30_Q4_EXACT")).mode == 2;
+}
+#endif  // STRATA_RTX30_CUDA
+
 std::vector<std::pair<std::string, std::string>> nv_default_env(int major, int minor) {
     return nv_default_env(major, minor, strata::qwen_defaults_026());
 }
@@ -144,6 +152,8 @@ std::vector<std::pair<std::string, std::string>> nv_default_env(int major, int m
 #endif
         if (!defaults026) {
             t.push_back({"STRATA_RTX30_Q4", "1"});
+            // exact, not fast: on an RTX 3090 the fast mode cuts copy-heavy edits by about 20% (474 against 588-616 tok/s)
+            if (std::getenv("STRATA_RTX30_Q4") == nullptr) t.push_back({"STRATA_RTX30_Q4_EXACT", "1"});
             // Disabled on sm_86 default: RTX 3090 UD-IQ3_XXS DFlash2 regressed prose -10.2% (187.8 vs 209.4 tok/s; 124/238 vs 137/220 drafts accepted) with STRATA_KQP_CUDA=1.
             // t.push_back({"STRATA_KQP_CUDA", "1"});
             // t.push_back({"STRATA_KQP_CUDA_FAST", "1"});
@@ -162,7 +172,7 @@ std::vector<std::pair<std::string, std::string>> nv_default_env(int major, int m
 #ifdef STRATA_RTX30_CUDA
         else if (main_vram_bytes > kAdaptFetchMaxVramBytes ||
                  (!defaults026 && main_vram_bytes > kAdaptFetchLowVramBytes &&
-                  strata::core::rtx30_q4_request().mode == 2 &&
+                  rtx30_fast_wanted() &&
                   strata::core::rtx30_q4_env_sub("STRATA_RTX30_Q4_DEVHITS", true))) {
             t.push_back({"STRATA_VERIFY_DEVICE_HITS", "1"});
         }
