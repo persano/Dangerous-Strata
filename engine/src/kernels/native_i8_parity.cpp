@@ -14,6 +14,7 @@
 // the three tile sizes (STRATA_I8_TM = 2, 3, 4), scattered destinations, random tokens, stale scratch.
 #include "strata/core/emulate.hpp"
 #include "strata/core/q4_opt.hpp"
+#include "strata/core/rdna23_opt.hpp"
 #include "strata/kernels/i8_expert_rule.hpp"
 #include "strata/kernels/iq_kernels.hpp"
 
@@ -391,8 +392,12 @@ void check(int gu, int dt, int64_t H, int64_t FF, cudaStream_t s, std::mt19937& 
                                 launch.tile, launch.gu_bytes, launch.gu_err, launch.down_bytes, launch.down_err);
                     // All required pairs fit tile 3 in 48 KiB. Tile 4 needs 49,168 B
                     // for Q3_K without activation sums, or 51,216 B when either side has activation sums (Q2_K / Q4_K / Q5_K / Q5_1).
+                    // #11154: with STRATA_RDNA23=1 on supported RDNA2/RDNA3 cards, Q3_K pairs take tile 8 (51,712 B or 53,760 B with min).
                     const bool has_min = gu == 10 || dt == 10 || gu == 12 || dt == 12 || gu == 13 || dt == 13 || dt == 7;
-                    const int expected = tm <= 3 ? tm : limit >= (has_min ? 51216u : 49168u) ? 4 : 3;
+                    const size_t t8_need = has_min ? 53760u : 51712u;
+                    const bool want_t8 = tm >= 8 && strata::core::rdna23_active() &&
+                                         k::i8_tile8_allowed(gu, dt, true) && limit >= t8_need;
+                    const int expected = tm <= 3 ? tm : want_t8 ? 8 : limit >= (has_min ? 51216u : 49168u) ? 4 : 3;
                     if (launch.tile != expected || launch.gu_err || launch.down_err ||
                         launch.gu_bytes > limit || launch.down_bytes > limit) {
                         std::printf("  expected tile %d within %zu bytes  FAIL\n", expected, limit);
