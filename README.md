@@ -11,7 +11,7 @@
 >   - **Laptop:** Windows 11 x64 · Intel Core Ultra 7 258V / Arc 140V iGPU (`lnl`, 32 GB Unified RAM) · Intel oneAPI `icx` + driver `32.0.101.9175` (70% Shared GPU Memory Override).
 >   - Other architectures (Turing `sm_75`, Ada/Blackwell, AVX-512, Linux, macOS Metal, AMD HIP) carry community PRs but are not fully tested by me.
 > - **Branches:**
->   - `bleeding-edge` *(default)*: upstream **`v0.2.42`** (engine **`0.1.94`**, `64056e7d7`) merged onto the `v0.2.36` fork code, plus the `sm_86` `STRATA_KQP_CUDA` fix.
+>   - `bleeding-edge` *(default)*: upstream **`v0.2.45`** (engine **`0.1.97`**, `233fe3b3d`) merged onto the fork code. `STRATA_KQP_CUDA` stays off by default on `sm_86`.
 >   - Full pre-`v0.2.37` fork history: commit `81ab59681`, part of this branch's history.
 >   - `backup/bleeding-edge-pre-repair-20261223`: `bleeding-edge` before this repair; its `v0.2.37` merge had overwritten fork code with upstream files.
 >   - `main`: clean mirror of `Niko1221/Strata@main` (`b931c3063`, no fork commits).
@@ -23,7 +23,26 @@
 
 ---
 
-## Latest Results (2026-12-23, engine `0.1.93` / app `v0.2.41` `bleeding-edge`)
+## Latest Results (2026-12-29, engine `0.1.97` / app `v0.2.45` `bleeding-edge`)
+
+RTX 3090 (250 W), Qwen4-35B-A3B Uni-Merge `IQ3_XXS`, Loop OFF + DFlash2, 262K context, temperature 0. Previous build against this one, order A B B A, decode tok/s of both runs.
+
+| Workload | Previous build | `v0.2.45` sync |
+| :--- | :---: | :---: |
+| 6 Spanish answers | `156` / `157` | `155` / `154` |
+| 16 mixed prompts | `256` / `257` | `255` / `258` |
+| Code edit | `508` / `517` | `551` / `559` |
+| Refactor, 21.7K-token prompt | `347` / `353` | `339` / `345` |
+| HumanEval, 164 tasks | `487` / `498` | `489` / `492` |
+| HumanEval passed | `150` / `150` | `147` / `146` |
+
+Teacher-forced quality (`quant_quality.py`, 4,995 positions, windows of up to 8 tokens): the two builds give identical log-probabilities. The clean `v0.2.45` build also passes 147 of 164.
+
+Known limit: with `STRATA_KQP_CUDA` off, windows wider than 8 tokens read the Q8_0 hyper-connection with slightly different bits than one token at a time (the engine prints `Q8_0 read T=9 differs from T=1`). The clean `v0.2.45` build does the same with that switch off. Turning it on removes the difference, but one run on this card was slower on code: HumanEval `424` and refactor `315` tok/s.
+
+---
+
+## Earlier Results (2026-12-23, engine `0.1.93` / app `v0.2.41` `bleeding-edge`)
 
 RTX 3090 (250 W), Qwen4-35B-A3B `UD-IQ3_XXS` (`trunk40-dpo-035.gguf`, later found to be stock + requantization noise — cosine `~0.01` with adapter; DPO delta was below Q8_0/Q6_K rounding), Loop OFF + DFlash2. Previous build (engine `0.1.85`) against this one, same configs, two runs per arm.
 
