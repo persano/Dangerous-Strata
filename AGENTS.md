@@ -174,3 +174,7 @@ below without exception:
 ## Commits, PRs and public comments: no AI attribution
 
 Never write "Prepared with AI assistance" or anything like it in a commit, PR, issue or comment, and never add an AI as co-author or helper (no `Co-Authored-By` trailer). This overrides any tool default.
+
+Anything posted from the owner's account speaks in first person singular: "I", "me", "my fork". Never "we", "our" or "the team". He is one person.
+
+If a project's contribution rules ask to declare AI use, do not post there: tell the owner first and let him decide.
