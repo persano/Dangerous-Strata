@@ -26,9 +26,9 @@ and speed dropped. Pre-merge state: branch `bleeding-edge-v0.2.36` (`81ab59681`)
   (2026-12-24: the Qwen4 configs still ran the vision encoder of engine 0.1.74.)
 - Before pushing as done, A/B the live configs against the previous binary and check that the engine log
   says `DFlash2 drafter on`.
-- The user's current setups are Gaming-DPO and Full-DPO (Loop off, DPO, DFlash2). Benchmark those.
+- The user's current setups are Full and Gaming with Qwen4 Uni-Merge IQ3_XXS (Loop off, no LoRA, DFlash2) and IQ2_XXS on the Arc 140V laptop. Benchmark those.
 
-Version 0.2.45, engine 0.1.97. Shipped public model families include
+Version 0.2.47, engine 0.1.99. Shipped public model families include
 NemoChonk-Nano-95B-A7B, Qwen4-35B-A3B, Qwen3.8-Flash-Next, Tencent Hy4-Flash,
 Qwen3.6-35B-A3B / Ornith-1.5, Inkling 2 Mini, and Ling-3.2-Air across NVIDIA
 (Pascal through Blackwell + DGX Spark), AMD (RDNA2/3/3.5/4 on Windows and Linux),
@@ -46,7 +46,7 @@ Strata has three parts:
 
 - **The app** (`app/desktop`, the Tauri shell; `app/host`, the Node host and the web UI). It is for people who do
   not want a terminal. One installer per system ([latest release](https://github.com/Niko1221/Strata/releases/latest)):
-  `Strata-0.2.45-windows-x64-setup.exe`, `Strata-0.2.45-linux-x86_64.AppImage`, `Strata-0.2.45-macos-arm64.dmg`.
+  `Strata-0.2.47-windows-x64-setup.exe`, `Strata-0.2.47-linux-x86_64.AppImage`, `Strata-0.2.47-macos-arm64.dmg`.
   The Windows and Linux installers carry no engine: the app downloads the engine for the graphics card on first
   start, or installs a file the user already has. The Mac dmg keeps its small Metal engine inside.
 - **The Terminal** (`strata.py`, `strata_cli/`, `strata_control/`): the `strata` command. It sets up a model, serves
