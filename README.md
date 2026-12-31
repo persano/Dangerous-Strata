@@ -11,7 +11,7 @@
 >   - **Laptop:** Windows 11 x64 · Intel Core Ultra 7 258V / Arc 140V iGPU (`lnl`, 32 GB Unified RAM) · Intel oneAPI `icx` + driver `32.0.101.9175` (70% Shared GPU Memory Override).
 >   - Other architectures (Turing `sm_75`, Ada/Blackwell, AVX-512, Linux, macOS Metal, AMD HIP) carry community PRs but are not fully tested by me.
 > - **Branches:**
->   - `bleeding-edge` *(default)*: upstream **`v0.2.45`** (engine **`0.1.97`**, `233fe3b3d`) merged onto the fork code. `STRATA_KQP_CUDA` stays off by default on `sm_86`.
+>   - `bleeding-edge` *(default)*: upstream **`v0.2.47`** (engine **`0.1.99`**, `03bfd7fa6`) merged onto the fork code. `STRATA_KQP_CUDA` stays off by default on `sm_86`.
 >   - Full pre-`v0.2.37` fork history: commit `81ab59681`, part of this branch's history.
 >   - `backup/bleeding-edge-pre-repair-20261223`: `bleeding-edge` before this repair; its `v0.2.37` merge had overwritten fork code with upstream files.
 >   - `main`: clean mirror of `Niko1221/Strata@main` (`b931c3063`, no fork commits).
@@ -23,7 +23,30 @@
 
 ---
 
-## Latest Results (2026-12-29, engine `0.1.97` / app `v0.2.45` `bleeding-edge`)
+## Latest Results (2026-12-30, engine `0.1.99` / app `v0.2.47` `bleeding-edge`)
+
+RTX 3090 (250 W), Qwen4-35B-A3B Uni-Merge `IQ3_XXS`, Loop OFF + DFlash2, 262K context, temperature 0. The `v0.2.45` sync against this one, order A B B A, decode tok/s of both runs.
+
+| Workload | `v0.2.45` sync | `v0.2.47` sync |
+| :--- | :---: | :---: |
+| 16 mixed prompts | `275` / `245` | `275` / `277` |
+| Code project, 12.5K-token prompt | `347` / `330` | `347` / `350` |
+| Refactor, 21.7K-token prompt | `375` / `361` | `372` / `362` |
+| HumanEval, 164 tasks | `544` / `525` | `541` / `541` |
+| HumanEval passed | `148` / `148` | `147` / `147` |
+
+Peak VRAM goes from 21.6 to 22.5 GB.
+
+Arc 140V (Core Ultra 7 258V, Windows 11), the same model in `IQ2_XXS`, DFlash2, against `v0.2.47` with my earlier settings. Both changes are on in my laptop config:
+
+| | Before | After | Switches |
+| :--- | :---: | :---: | :--- |
+| Prompt read, tok/s | `372` / `373` | `523` / `524` | `STRATA_SYCL_IQ2_XXS_I8=1`, `STRATA_PREFILL_MMQ=1`, `STRATA_PF_XMX=0` (PR #12682) |
+| Decode, same forced text, ms per token | `32.2` / `32.6` | `30.1` / `30.0` | `STRATA_MMVQ_KREG=1` (PR #12705) |
+
+---
+
+## Earlier Results (2026-12-29, engine `0.1.97` / app `v0.2.45` `bleeding-edge`)
 
 RTX 3090 (250 W), Qwen4-35B-A3B Uni-Merge `IQ3_XXS`, Loop OFF + DFlash2, 262K context, temperature 0. Previous build against this one, order A B B A, decode tok/s of both runs.
 
