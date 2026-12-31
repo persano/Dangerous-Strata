@@ -408,12 +408,13 @@ public:
         const std::vector<ConversationCheckpoint>& checkpoints;
         bool cvec;
         uint64_t loop_key;   // (0 without STRATA_WITH_LOOP)
+        bool lora = true;
     };
     static States states(const SavedConversation& s) {
 #ifdef STRATA_WITH_LOOP
-        return {s.live.ids, s.live.imgs, s.checkpoints, s.cvec, s.loop_key};
+        return {s.live.ids, s.live.imgs, s.checkpoints, s.cvec, s.loop_key, s.lora};
 #else
-        return {s.live.ids, s.live.imgs, s.checkpoints, s.cvec, 0};
+        return {s.live.ids, s.live.imgs, s.checkpoints, s.cvec, 0, s.lora};
 #endif
     }
     /// Whether put() would now take an image of `bytes`; evicts nothing.
@@ -992,9 +993,9 @@ private:
     }
     static bool superseded_by(const Entry& e, const States& image) {
 #ifdef STRATA_WITH_LOOP
-        return superseded_by(e, image.ids, image.imgs, image.cvec, image.loop_key, image.checkpoints);
+        return superseded_by(e, image.ids, image.imgs, image.cvec, image.loop_key, image.checkpoints, image.lora);
 #else
-        return superseded_by(e, image.ids, image.imgs, image.cvec, image.checkpoints);
+        return superseded_by(e, image.ids, image.imgs, image.cvec, image.checkpoints, image.lora);
 #endif
     }
 #endif

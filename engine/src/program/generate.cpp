@@ -22731,7 +22731,7 @@ int main(int argc, char** argv) {
 #else
             const uint64_t loop_key = 0;
 #endif
-            return spill.can_put({src.ids, src.imgs, src.checks, src.cvec, loop_key}, bytes, why);
+            return spill.can_put({src.ids, src.imgs, src.checks, src.cvec, loop_key, src.lora}, bytes, why);
         };
         // Q4-73 (#8357 / #12412): stream a conversation straight from VRAM / pinned KV pool to the SSD tier without
         // allocating a full multi-GiB host-RAM snapshot copy (uses ~16 MiB write buffer + running state + deepest checkpoint).
