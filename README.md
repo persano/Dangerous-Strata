@@ -11,7 +11,7 @@
 >   - **Laptop:** Windows 11 x64 · Intel Core Ultra 7 258V / Arc 140V iGPU (`lnl`, 32 GB Unified RAM) · Intel oneAPI `icx` + driver `32.0.101.9175` (70% Shared GPU Memory Override).
 >   - Other architectures (Turing `sm_75`, Ada/Blackwell, AVX-512, Linux, macOS Metal, AMD HIP) carry community PRs but are not fully tested by me.
 > - **Branches:**
->   - `bleeding-edge` *(default)*: upstream **`v0.2.48`** (engine **`0.1.100`**, `0ad1f3d24`) merged onto the fork code. The results below are still from `v0.2.47`. `STRATA_KQP_CUDA` stays off by default on `sm_86`.
+>   - `bleeding-edge` *(default)*: upstream **`v0.2.48`** (engine **`0.1.100`**, `0ad1f3d24`) merged onto the fork code. `STRATA_KQP_CUDA` stays off by default on `sm_86`.
 >   - Full pre-`v0.2.37` fork history: commit `81ab59681`, part of this branch's history.
 >   - `backup/bleeding-edge-pre-repair-20261223`: `bleeding-edge` before this repair; its `v0.2.37` merge had overwritten fork code with upstream files.
 >   - `main`: clean mirror of `Niko1221/Strata@main` (`b931c3063`, no fork commits).
@@ -23,7 +23,30 @@
 
 ---
 
-## Latest Results (2026-12-30, engine `0.1.99` / app `v0.2.47` `bleeding-edge`)
+## Latest Results (2026-12-31, engine `0.1.100` / app `v0.2.48` `bleeding-edge`)
+
+RTX 3090 (250 W), Qwen4-35B-A3B Uni-Merge `IQ3_XXS`, Loop OFF + DFlash2, 262K context, temperature 0. The `v0.2.47` sync against this one, order A B B A, decode tok/s of both runs.
+
+| Workload | `v0.2.47` sync | `v0.2.48` sync |
+| :--- | :---: | :---: |
+| 6 Spanish answers | `175` / `153` | `175` / `175` |
+| 16 mixed prompts | `276` / `243` | `274` / `275` |
+| Code project, 12.5K-token prompt | `345` / `327` | `342` / `346` |
+| Refactor, 21.7K-token prompt | `380` / `376` | `372` / `377` |
+| HumanEval, 164 tasks | `541` / `541` | `540` / `541` |
+| HumanEval passed | `147` / `147` | `147` / `147` |
+
+The two builds are even; the low second run of the old one looks like noise. Peak VRAM is 22.0 GB in both.
+
+Arc 140V (Core Ultra 7 258V, Windows 11), the same model in `IQ2_XXS`, DFlash2, the same switches in both. Same forced text, 2,091 tokens, ms per token:
+
+| Official `v0.2.48` | `bleeding-edge` |
+| :---: | :---: |
+| `27.2` / `26.6` / `26.7` | `24.7` / `24.7` / `24.9` |
+
+---
+
+## Earlier Results (2026-12-30, engine `0.1.99` / app `v0.2.47` `bleeding-edge`)
 
 RTX 3090 (250 W), Qwen4-35B-A3B Uni-Merge `IQ3_XXS`, Loop OFF + DFlash2, 262K context, temperature 0. The `v0.2.45` sync against this one, order A B B A, decode tok/s of both runs.
 
