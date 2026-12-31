@@ -11,7 +11,7 @@
 >   - **Laptop:** Windows 11 x64 · Intel Core Ultra 7 258V / Arc 140V iGPU (`lnl`, 32 GB Unified RAM) · Intel oneAPI `icx` + driver `32.0.101.9175` (70% Shared GPU Memory Override).
 >   - Other architectures (Turing `sm_75`, Ada/Blackwell, AVX-512, Linux, macOS Metal, AMD HIP) carry community PRs but are not fully tested by me.
 > - **Branches:**
->   - `bleeding-edge` *(default)*: upstream **`v0.2.47`** (engine **`0.1.99`**, `03bfd7fa6`) merged onto the fork code. `STRATA_KQP_CUDA` stays off by default on `sm_86`.
+>   - `bleeding-edge` *(default)*: upstream **`v0.2.48`** (engine **`0.1.100`**, `0ad1f3d24`) merged onto the fork code. The results below are still from `v0.2.47`. `STRATA_KQP_CUDA` stays off by default on `sm_86`.
 >   - Full pre-`v0.2.37` fork history: commit `81ab59681`, part of this branch's history.
 >   - `backup/bleeding-edge-pre-repair-20261223`: `bleeding-edge` before this repair; its `v0.2.37` merge had overwritten fork code with upstream files.
 >   - `main`: clean mirror of `Niko1221/Strata@main` (`b931c3063`, no fork commits).
