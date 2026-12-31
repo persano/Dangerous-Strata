@@ -1,5 +1,6 @@
 // sycl/src/core/dflash2.cpp - the DFlash2 drafter on an Intel GPU.  Port of src/core/dflash2.cpp; see sycl/include/strata/core/dflash2.hpp for the differences.
 #define DPCT_PROFILING_ENABLED
+#include "strata/kernels/lora.hpp"
 #include <sycl/sycl.hpp>
 #include <dpct/dpct.hpp>
 #include "strata/sycl_queue.hpp"
@@ -21,7 +22,6 @@
 #include "strata/core/weights.hpp"
 #include "strata/kernels/dflash2.hpp"
 #include "strata/kernels/bf16_bits.hpp"
-#include "strata/kernels/lora.hpp"
 #if defined(STRATA_XMX_SG16)
 #include "strata/kernels/dflash2_prompt.hpp"
 #include "../qwen4_bmg.hpp"
