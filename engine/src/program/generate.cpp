@@ -23780,9 +23780,9 @@ int main(int argc, char** argv) {
             // What to park: the session as it stands.  with_reuse is false because the K/V retained from the last park
             // belongs to the long conversation: it must be neither used for this image nor replaced by it.
 #ifdef STRATA_WITH_LOOP
-            ParkSource src{live, live_imgs, checks, cvec_cached, loop_key_cached, ss, {},
+            ParkSource src{live, live_imgs, checks, cvec_cached, loop_key_cached, lora_cached, ss, {},
 #else
-            ParkSource src{live, live_imgs, checks, cvec_cached, ss, {},
+            ParkSource src{live, live_imgs, checks, cvec_cached, lora_cached, ss, {},
 #endif
                            use_mtp ? &mtp.kv_state() : nullptr, nullptr, /*with_reuse=*/false, " (a side request)",
                            /*to_disk=*/false, /*aside=*/true};
