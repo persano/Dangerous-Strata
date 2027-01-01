@@ -1191,18 +1191,6 @@ void vhead_bitplane_destroy(BitplaneHeadHandle* h) {
     delete h;
 }
 
-bool vhead_bitplane_logits(const BitplaneHeadHandle* h, const void* x_q8_1, int T, float* logits, void* stream) {
-#if defined(__HIPCC__)
-    (void) h; (void) x_q8_1; (void) T; (void) logits; (void) stream;
-    return false;
-#else
-    if (h == nullptr || h->type != kTypeQ6_K || x_q8_1 == nullptr || logits == nullptr || T < 1 || T > 8) return false;
-    vhead_logits_hi4_kernel<<<(unsigned) ((h->n_tiles + 3) / 4), 128, 0, static_cast<cudaStream_t>(stream)>>>(
-        h->hi_tiled, h->d_tiled, reinterpret_cast<const Q81Block*>(x_q8_1), h->n_in, h->n_out, T, logits);
-    return cudaGetLastError() == cudaSuccess;
-#endif
-}
-
 size_t vhead_bitplane_bytes(const BitplaneHeadHandle* h) {
     return h ? h->total_bytes : 0;
 }
