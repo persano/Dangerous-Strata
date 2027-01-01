@@ -1949,6 +1949,12 @@ bool q8_hoist_launch(const typename F::Block* w, const Q81Block* x, float* y, in
     } else {
         if (!g_multi_exact || !q8_hoist_ok() || n_in < 32 || (n_in & 31) != 0) return false;
         const dim3 threads(WARP, WARPS);
+        // STRATA_Q8_ROWS4=1: four rows a block for 3 and 4 columns too, and for the 4096 -> 2048 output projections
+        static const bool rows4 = [] { const char* e = std::getenv("STRATA_Q8_ROWS4"); return e != nullptr && e[0] == '1'; }();
+        if (rows4 && (n_out >= 8192 || (n_in == 4096 && n_out == 2048))) {
+            q8_0_hoisted_rows_kernel<NCOLS, 4><<<unsigned((std::size_t(n_out) + 3) / 4), threads, 0, s>>>(w, x, y, n_in, n_out);
+            return true;
+        }
         if (n_out >= 8192) {
             if constexpr (NCOLS >= 5) {
                 q8_0_hoisted_rows_kernel<NCOLS, 4><<<unsigned((std::size_t(n_out) + 3) / 4), threads, 0, s>>>(w, x, y, n_in, n_out);
