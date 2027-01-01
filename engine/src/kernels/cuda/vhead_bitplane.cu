@@ -29,6 +29,10 @@
 #include "strata/core/rtx30_q4.hpp"
 #endif  // STRATA_RTX30_CUDA
 #include "strata/core/emulate.hpp"
+#ifdef STRATA_Q4_LITE
+#include "strata/core/defaults_026.hpp"
+#include <atomic>
+#endif
 #if !defined(__HIPCC__)
 #include "strata/cuda/blackwell_sm120_common.cuh"
 #endif
@@ -733,8 +737,8 @@ __global__ void __launch_bounds__(128) vhead_stage1_tc_kernel(
 #include "vhead_bitplane_r9700.cuh"
 #endif
 
-#if !defined(__HIPCC__)
-// Every row's logit from the 4-bit planes alone, for a drafter's head: stage 1's pass without its bounds (Q6_K handles, T <= 8).
+#if defined(STRATA_Q4_LITE) && !defined(__HIPCC__)
+// #12732: Every row's logit from the 4-bit planes alone, for a drafter's head: stage 1's pass without its bounds (Q6_K handles, T <= 8).
 // The values are those of a 4-bit head, so they may only choose drafts; the verify window still reads the exact head.
 __global__ void __launch_bounds__(128) vhead_logits_hi4_kernel(
     const uint2* __restrict__ hi_tiled, const uint16_t* __restrict__ d_tiled, const Q81Block* __restrict__ xq,
@@ -794,6 +798,8 @@ __global__ void __launch_bounds__(128) vhead_logits_hi4_kernel(
         if (r0 < n_out) logits[(size_t) t1 * n_out + r0] = acc[1];
         if (r1 < n_out) logits[(size_t) t1 * n_out + r1] = acc[3];
     }
+#else
+    (void) hi_tiled; (void) d_tiled; (void) xq; (void) n_in; (void) n_out; (void) T; (void) logits;
 #endif
 }
 #endif
@@ -1201,6 +1207,30 @@ size_t vhead_bitplane_bytes(const BitplaneHeadHandle* h) {
     return h ? h->total_bytes : 0;
 }
 
+#ifdef STRATA_Q4_LITE
+bool vhead_bitplane_logits(const BitplaneHeadHandle* h, const void* x_q8_1, int T, float* logits, void* stream) {
+#if defined(__HIPCC__)
+    (void) h; (void) x_q8_1; (void) T; (void) logits; (void) stream;
+    return false;
+#else
+    if (h == nullptr || h->type != kTypeQ6_K || x_q8_1 == nullptr || logits == nullptr || T < 1 || T > 8) return false;
+    static std::atomic<uint64_t> g_df2_hi4_hits{0};
+    static const bool reg = [] {
+        std::atexit([] {
+            const uint64_t n = g_df2_hi4_hits.load(std::memory_order_relaxed);
+            if (n > 0) std::fprintf(stderr, "strata q4-dispatch: df2_head_hi4=%llu\n", (unsigned long long) n);
+        });
+        return true;
+    }();
+    (void) reg;
+    g_df2_hi4_hits.fetch_add(1, std::memory_order_relaxed);
+    vhead_logits_hi4_kernel<<<(unsigned) ((h->n_tiles + 3) / 4), 128, 0, static_cast<cudaStream_t>(stream)>>>(
+        h->hi_tiled, h->d_tiled, reinterpret_cast<const Q81Block*>(x_q8_1), h->n_in, h->n_out, T, logits);
+    return cudaGetLastError() == cudaSuccess;
+#endif
+}
+#endif
+
 bool vhead_bitplane_argmax(BitplaneHeadHandle* h, const void* x_q8_1, int T, int32_t* out_tokens, void* stream,
                            uint32_t* out_nonfinite, int nonfinite_stride) {
     if (h == nullptr || x_q8_1 == nullptr || out_tokens == nullptr || T < 1)
@@ -1299,10 +1329,26 @@ bool vhead_bitplane_argmax(BitplaneHeadHandle* h, const void* x_q8_1, int T, int
     else launch_s1(std::integral_constant<int, 0>{});
 #endif
 
-    // STRATA_VHEAD_STAGE2_WIDE=1 (opt-in): a narrow window gives each token more blocks (512 a launch), so the tiles that survive
-    // stage 1 wait behind fewer others in their warp.  The same exact rows and the same maximum: the ids do not change.
-    static const bool s2_wide = [] { const char* e = std::getenv("STRATA_VHEAD_STAGE2_WIDE"); return e != nullptr && e[0] == '1'; }();
+#ifdef STRATA_Q4_LITE
+    // #12707 (promoted C++ default-ON under STRATA_Q4_LITE; 100% bit-exact): give narrow windows more stage-2 blocks
+    // (512 a launch) so tiles surviving stage 1 wait behind fewer others in their warp.
+    static const bool s2_wide = !strata::qwen_defaults_026();
+    if (s2_wide) {
+        static std::atomic<uint64_t> g_vh_s2_wide_hits{0};
+        static const bool reg = [] {
+            std::atexit([] {
+                const uint64_t n = g_vh_s2_wide_hits.load(std::memory_order_relaxed);
+                if (n > 0) std::fprintf(stderr, "strata q4-dispatch: vhead_stage2_wide=%llu\n", (unsigned long long) n);
+            });
+            return true;
+        }();
+        (void) reg;
+        g_vh_s2_wide_hits.fetch_add(1, std::memory_order_relaxed);
+    }
     const dim3 grid_s2(s2_wide ? (unsigned) std::max(32, 512 / T) : 32u, (unsigned) T);
+#else
+    const dim3 grid_s2(32u, (unsigned) T);
+#endif
     if (h->type == kTypeQ6_K) {
         vhead_eval_seed_kernel<kTypeQ6_K><<<(unsigned) T, 32, 0, s>>>(
             reinterpret_cast<const uint8_t*>(h->raw_w), xq, h->n_in, h->n_out, h->d_seed_best, h->d_max_lo, h->d_best);

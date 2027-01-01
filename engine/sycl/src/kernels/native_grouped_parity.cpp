@@ -35,7 +35,9 @@ namespace strata::kernels {
 void native_expert_set_kq_split(bool on);
 // SYCL port only: the STRATA_IQ_DECODE_FAST expert kernels on (1) or off (0) whatever the environment says, -1 the environment's
 void native_expert_set_iq_decode_fast(int on);
-void native_expert_set_iq_esimd(int on);   // the same for STRATA_IQ_ESIMD
+#ifdef STRATA_Q4_LITE
+void native_expert_set_iq_esimd(int on);   // #12777 parity override
+#endif
 }
 namespace k = strata::kernels;
 
@@ -854,7 +856,8 @@ int main(int argc, char** argv) {
         dpct::get_current_device().destroy_queue(s);
         return g_fail ? 1 : 0;
     }
-    if (argc > 1 && std::string(argv[1]) == "--iq-esimd") {   // the STRATA_IQ_ESIMD kernels against the current ones
+#ifdef STRATA_Q4_LITE
+    if (argc > 1 && std::string(argv[1]) == "--iq-esimd") {   // #12777 ESIMD / DPAS grouped IQ kernels against stock
         if (!s->get_device().has(sycl::aspect::ext_intel_matrix)) { std::printf("native_grouped_parity --iq-esimd: SKIP (no XMX)\n"); return 77; }
         for (int gu : {16, 17, 18, 22})
             for (int dt : {16, 17, 18, 22}) check_iq(gu, dt, 2048, 512, s, rng, k::native_expert_set_iq_esimd);
@@ -862,6 +865,7 @@ int main(int argc, char** argv) {
         dpct::get_current_device().destroy_queue(s);
         return g_fail ? 1 : 0;
     }
+#endif
     // Q4-KQ: the K-quant downs of a UD file at expert widths divisible by 256 (Qwen3.6's UD-Q4_K_XL: Q4_K / Q5_K gate/up, Q5_K / Q6_K
     // down, 2048 x 512), split vs per-entry bitwise and the GPU against the CPU reference, at the widths 512 and 1024
     auto kq_down = [&] {

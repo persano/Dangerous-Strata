@@ -16,16 +16,19 @@
 
 #include <cstdint>
 #include <cstdlib>
+#ifdef STRATA_Q4_LITE
 #include <cstring>
 #include <mutex>
 #include <type_traits>
 #include <unordered_map>
+#endif
 #include <utility>
 
 namespace strata::kernels {
 namespace {
 
 namespace es = sycl::ext::intel::esimd;
+#ifdef STRATA_Q4_LITE
 #define GGML_TABLE_BEGIN(type, name, size) static const type name[size] = {
 #define GGML_TABLE_END() };
 #include "../../prefill/iq_tables.inc"
@@ -33,6 +36,7 @@ namespace es = sycl::ext::intel::esimd;
 #undef GGML_TABLE_BEGIN
 #undef GGML_TABLE_END
 #include "../iq2xs_host_tables_gen.inc"
+#endif
 
 struct Q81BlockRaw {
     uint16_t ds[2];
@@ -1398,6 +1402,7 @@ B70W2_FN void st256_f32(float* p, es::simd<float, 256>& v) {
 }
 
 }  // namespace w2
+#ifdef STRATA_Q4_LITE
 // =========================================================================
 // 5. Grouped MoE for the grid formats: IQ2_XXS (16), IQ2_XS (17), IQ3_XXS (18), IQ2_S (22), gate/up and down.
 //    Bit-exact to IqFast<TY> / Multi<TY> + lanes_sum<8>.  A thread takes 16 rows of one expert: the codes come in with
@@ -1585,6 +1590,7 @@ void launch_iq_grouped(unsigned groups, sycl::queue* s, const unsigned long long
             }
         });
 }
+#endif
 }  // namespace
 
 bool b70_esimd_q4k_mmvq(const void* weights, const void* x_q8_1, float* y, int n_in, int n_out, int ncols, void* stream) {
@@ -1768,6 +1774,7 @@ bool b70_esimd_moe_dispatch(int ty, int ln, bool is_down, unsigned groups, void*
     return false;
 }
 
+#ifdef STRATA_Q4_LITE
 bool esimd_iq_grouped(int ty, bool is_down, unsigned groups, void* stream, const unsigned long long* grp_ptr, const int32_t* grp_start,
                       const int32_t* n_groups, const int32_t* ent, const void* xq, int64_t n_embd, int64_t n_ff, int64_t gu_row, int64_t d_row,
                       int64_t up_off, int64_t down_off, float* out0, float* out1) {
@@ -1808,5 +1815,6 @@ bool esimd_iq_grouped(int ty, bool is_down, unsigned groups, void* stream, const
     else run(std::integral_constant<int, 22>{});
     return true;
 }
+#endif
 
 }  // namespace strata::kernels
