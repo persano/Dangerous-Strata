@@ -2429,6 +2429,8 @@ class StrataEngine:
             keys += " prediction=" + ",".join(str(t) for t in predict)
         return keys + StrataEngine.projection_key(sampling) + bias_api.engine_key(sampling.get("logit_bias"))
 
+    lora_default = True   # the run config's "lora_default": false = the adapter is off unless a request sends "lora": true
+
     @staticmethod
     def projection_key(sampling: dict) -> str:
         """`cvec=0|1`: the experimental-speed-projection control vector for this request, when the engine was
@@ -2436,8 +2438,10 @@ class StrataEngine:
         on = sampling.get("experimental_speed_projection")
         key = f" cvec={int(on)}" if isinstance(on, bool) else ""
         # "lora": false - the LoRA adapter off for this request, when the engine was started with one (--lora;
-        # an engine without one ignores the key).  Absent = on.
+        # an engine without one ignores the key).  Absent = the run config's "lora_default" (on).
         lora = sampling.get("lora")
+        if not isinstance(lora, (bool, list)) and StrataEngine.lora_default is False:
+            lora = False
         return key + (f" lora={int(lora)}" if isinstance(lora, bool) else "")
 
     def _send(self, text: str):
@@ -14694,6 +14698,7 @@ def _main(argv=None, *, lifecycle_event=None, interrupt_exit_code: int = 0) -> i
             "Thinking about it.</think>\n\nHello from the mock engine."],
             cycle=getattr(a, "script_cycle", False),
             delay_s=getattr(a, "script_delay", 0.0) or 0.0), None, {}
+    StrataEngine.lora_default = cfg.get("lora_default") is not False
     svc = Service(engine, tok, chat_template,
                   model_name=default_model_name(cfg), vision=vision,
                   sampling_defaults=sampling_defaults,

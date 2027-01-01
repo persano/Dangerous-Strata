@@ -2427,6 +2427,12 @@ class SharedPrefix(unittest.TestCase):
         self.assertIn("lora=1", self.keys(lora=True))
         for absent in ({}, {"lora": None}, {"lora": 0}, {"lora": "off"}):   # only a bool sets it
             self.assertFalse([k for k in self.keys(**absent) if k.startswith("lora=")], absent)
+        StrataEngine.lora_default = False                                   # "lora_default": false in the run config
+        try:
+            self.assertIn("lora=0", self.keys())
+            self.assertIn("lora=1", self.keys(lora=True))
+        finally:
+            StrataEngine.lora_default = True
 
     def test_messages_resolve_to_the_boundary_token(self):
         req = {"strata_prefix": {"messages": 2}}
