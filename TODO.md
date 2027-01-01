@@ -43,3 +43,10 @@ Keep a change only if it is faster in the A/B and the answers do not get worse. 
 - [ ] Numbers, driver, commit and exact config in the laptop section of the README and in `docs/DANGEROUS_STRATA_FINDINGS.md`, including what did not help.
 - [ ] A launcher on the laptop for the setup that wins, and the previous one kept to go back.
 - [ ] Work on a branch and open a PR to `bleeding-edge` in this fork. Nothing to upstream without the owner's OK.
+
+## To look into later
+
+### STRATA_KQP_XE2 on the 140V (PR #12679, closed on 2027-01-01)
+- Gave 3-4 % faster decode on v0.2.47. On v0.2.49 it is slower: prose 36.9 to 30.7 tok/s, code 66.9 to 62.5, copy 87.0 to 82.1 (same text). Reading is equal.
+- First suspect: it does not add up with STRATA_MMVQ_KREG and the newer decode defaults. Start with both switches on and off, forced text (STRATA_FOLLOW), then turn off one kernel at a time.
+- Branch kept. Raw numbers on the laptop: C:\strata-fork\lbench\abxe2.jsonl
