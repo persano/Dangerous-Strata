@@ -11,7 +11,7 @@
 >   - **Laptop:** Windows 11 x64 · Intel Core Ultra 7 258V / Arc 140V iGPU (`lnl`, 32 GB Unified RAM) · Intel oneAPI `icx` + driver `32.0.101.9175` (70% Shared GPU Memory Override).
 >   - Other architectures (Turing `sm_75`, Ada/Blackwell, AVX-512, Linux, macOS Metal, AMD HIP) carry community PRs but are not fully tested by me.
 > - **Branches:**
->   - `bleeding-edge` *(default)*: upstream **`v0.2.48`** (engine **`0.1.100`**, `0ad1f3d24`) merged onto the fork code. `STRATA_KQP_CUDA` stays off by default on `sm_86`.
+>   - `bleeding-edge` *(default)*: upstream **`v0.2.49`** (engine **`0.1.101`**, `3a78c82f1`) merged onto the fork code. `STRATA_KQP_CUDA` stays off by default on `sm_86`.
 >   - Full pre-`v0.2.37` fork history: commit `81ab59681`, part of this branch's history.
 >   - `backup/bleeding-edge-pre-repair-20261223`: `bleeding-edge` before this repair; its `v0.2.37` merge had overwritten fork code with upstream files.
 >   - `main`: clean mirror of `Niko1221/Strata@main` (`b931c3063`, no fork commits).
@@ -23,7 +23,22 @@
 
 ---
 
-## Latest Results (2026-12-31, engine `0.1.100` / app `v0.2.48` `bleeding-edge`)
+## Latest Results (2027-01-02, engine `0.1.101` / app `v0.2.49` `bleeding-edge`)
+
+RTX 3090 (250 W), Qwen4-35B-A3B Uni-Merge `IQ3_XXS`, Loop OFF + DFlash2, 262K context, temperature 0. The `v0.2.48` sync against this one, alternating the order, 8 measured requests per cell, tok/s from lowest to highest. The first three rows give the same text in both.
+
+| Workload | `v0.2.48` sync | `v0.2.49` sync |
+| :--- | :---: | :---: |
+| Prose, 437 tokens | `194` to `197` | `195` to `198` |
+| Code, 700 tokens | `412` to `438` | `413` to `438` |
+| Copy a file with one change, 1.4K tokens | `586` to `646` | `611` to `650` |
+| Reading a 9.9K-token prompt | `4958` to `5112` | `4780` to `4857` |
+
+Writing is even. The reading row is not a slower engine: with the phase timer on, both spend 1.86 s of GPU time on that prompt. In `v0.2.49` a long chat stays ready after a short side request, and it is saved when the next long prompt arrives (87 ms here).
+
+---
+
+## Earlier Results (2026-12-31, engine `0.1.100` / app `v0.2.48` `bleeding-edge`)
 
 RTX 3090 (250 W), Qwen4-35B-A3B Uni-Merge `IQ3_XXS`, Loop OFF + DFlash2, 262K context, temperature 0. The `v0.2.47` sync against this one, order A B B A, decode tok/s of both runs.
 
