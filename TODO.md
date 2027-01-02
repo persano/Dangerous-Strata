@@ -50,3 +50,8 @@ Keep a change only if it is faster in the A/B and the answers do not get worse. 
 - Gave 3-4 % faster decode on v0.2.47. On v0.2.49 it is slower: prose 36.9 to 30.7 tok/s, code 66.9 to 62.5, copy 87.0 to 82.1 (same text). Reading is equal.
 - First suspect: it does not add up with STRATA_MMVQ_KREG and the newer decode defaults. Start with both switches on and off, forced text (STRATA_FOLLOW), then turn off one kernel at a time.
 - Branch kept. Raw numbers on the laptop: C:\strata-fork\lbench\abxe2.jsonl
+
+### A loaded LoRA costs speed while it is off (2027-01-02)
+- RTX 3090, v0.2.49, `--lora` with `"lora_default": false`, same text with and without the adapter: prose 196 to 164 tok/s, code 438 to 380, copy 629 to 554. Reading is equal.
+- Why: `Lora::covers()` is true from load time, so the decode windows are captured without the fused kernels, and the flag only skips the add.
+- Idea: when a request changes the switch, make `covers()` follow it and capture the windows again (about 0.6 s for all widths). Check the prompt path and the parked chats.
