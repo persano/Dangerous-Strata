@@ -62,6 +62,17 @@ if(STRATA_BUILD_TESTS)
   add_executable(rtx30_firstuse_test src/core/rtx30_firstuse_test.cpp)   # PR 2: sm_86 lazy module loading + headroom + sync GEMM warmup guard
   target_include_directories(rtx30_firstuse_test PRIVATE include)
   add_test(NAME rtx30_firstuse_test COMMAND rtx30_firstuse_test)
+  add_executable(rtx30_two_card_test src/core/rtx30_two_card_test.cpp src/core/nv_defaults.cpp)   # the exact mode's default on two cards: stubbed CUDA, one run per case
+  target_include_directories(rtx30_two_card_test PRIVATE include)
+  target_compile_definitions(rtx30_two_card_test PRIVATE STRATA_RTX30_CUDA STRATA_Q4_LITE)
+  target_link_libraries(rtx30_two_card_test PRIVATE ${CMAKE_DL_LIBS})
+  foreach(first 0 1)   # the card asked first
+    add_test(NAME rtx30_two_card_24_12_main0_first${first} COMMAND rtx30_two_card_test 24 12 0 ${first} 1 0)
+    add_test(NAME rtx30_two_card_12_24_main1_first${first} COMMAND rtx30_two_card_test 12 24 1 ${first} 0 1)
+    add_test(NAME rtx30_two_card_12_24_main0_first${first} COMMAND rtx30_two_card_test 12 24 0 ${first} 0 0)
+    add_test(NAME rtx30_two_card_24_12_main1_first${first} COMMAND rtx30_two_card_test 24 12 1 ${first} 0 0)
+    add_test(NAME rtx30_two_card_24_24_main0_first${first} COMMAND rtx30_two_card_test 24 24 0 ${first} 1 1)
+  endforeach()
   add_executable(rtx30_serving_policy_test src/core/rtx30_serving_policy_test.cpp)   # PR 12/13/14: decode-first fairness, lazy slot/pinned pool, explicit admission
   target_include_directories(rtx30_serving_policy_test PRIVATE include)
   add_test(NAME rtx30_serving_policy_test COMMAND rtx30_serving_policy_test)
